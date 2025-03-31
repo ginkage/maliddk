@@ -45,6 +45,7 @@
 #include <linux/set_memory.h>
 #endif
 #include <asm/arch_timer.h>
+#include <mali_kbase_config_defaults.h>
 
 #ifdef CONFIG_MALI_DEBUG
 /* Makes Driver wait indefinitely for an acknowledgment for the different
@@ -538,7 +539,9 @@ static void handle_internal_firmware_fatal(struct kbase_device *const kbdev)
 	for (as = 0; as < (size_t)kbdev->nr_hw_address_spaces; as++) {
 		unsigned long flags;
 		struct kbase_context *kctx;
-		struct kbase_fault fault;
+		struct kbase_fault fault = (struct kbase_fault) {
+			.status = GPU_EXCEPTION_TYPE_SW_FAULT_1,
+		};
 
 		if (as == MCU_AS_NR)
 			continue;
@@ -558,11 +561,12 @@ static void handle_internal_firmware_fatal(struct kbase_device *const kbdev)
 			continue;
 		}
 
-		fault = (struct kbase_fault){
-			.status = GPU_EXCEPTION_TYPE_SW_FAULT_1,
-		};
-
-		kbase_csf_ctx_handle_fault(kctx, &fault);
+		if (!kbase_reset_gpu_try_prevent(kbdev)) {
+			mutex_lock(&kctx->csf.lock);
+			kbase_csf_ctx_handle_fault(kctx, &fault);
+			mutex_unlock(&kctx->csf.lock);
+			kbase_reset_gpu_allow(kbdev);
+		}
 		kbase_ctx_sched_release_ctx_lock(kctx);
 	}
 
@@ -684,7 +688,8 @@ static inline void set_gpu_idle_timer_glb_req(struct kbase_device *const kbdev, 
 			global_iface, GLB_REQ, GLB_REQ_REQ_IDLE_DISABLE, GLB_REQ_IDLE_DISABLE_MASK);
 	}
 
-	kbdev->csf.gpu_idle_timer_enabled = set;
+	atomic_set(&kbdev->csf.scheduler.gpu_idle_timer_enabled, set);
+	KBASE_KTRACE_ADD(kbdev, CSF_FIRMWARE_GLB_IDLE_TIMER_CHANGED, NULL, set);
 }
 
 static void enable_gpu_idle_timer(struct kbase_device *const kbdev)
@@ -787,12 +792,6 @@ static void global_init(struct kbase_device *const kbdev, u64 core_mask)
 	set_shader_poweroff_timer(kbdev, global_iface);
 
 	set_timeout_global(global_iface, kbase_csf_timeout_get(kbdev));
-
-	/* The GPU idle timer is always enabled for simplicity. Checks will be
-	 * done before scheduling the GPU idle worker to see if it is
-	 * appropriate for the current power policy.
-	 */
-	enable_gpu_idle_timer(kbdev);
 
 	/* Unmask the interrupts */
 	kbase_csf_firmware_global_input(global_iface, GLB_ACK_IRQ_MASK, ack_irq_mask);
@@ -1019,7 +1018,7 @@ u32 kbase_csf_firmware_set_gpu_idle_hysteresis_time(struct kbase_device *kbdev, 
 	kbdev->csf.gpu_idle_dur_count = hysteresis_val;
 	kbdev->csf.gpu_idle_dur_count_no_modifier = no_modifier;
 
-	if (kbdev->csf.gpu_idle_timer_enabled) {
+	if (atomic_read(&kbdev->csf.scheduler.gpu_idle_timer_enabled)) {
 		/* Timer is already enabled. Disable the timer as FW only reads
 		 * the new idle timer value when timer is re-enabled.
 		 */
@@ -1142,7 +1141,7 @@ int kbase_csf_firmware_early_init(struct kbase_device *kbdev)
 	INIT_WORK(&kbdev->csf.firmware_reload_work, kbase_csf_firmware_reload_worker);
 	INIT_WORK(&kbdev->csf.fw_error_work, firmware_error_worker);
 
-	init_rwsem(&kbdev->csf.pmode_sync_sem);
+	init_rwsem(&kbdev->csf.mmu_sync_sem);
 	mutex_init(&kbdev->csf.reg_lock);
 	kbase_csf_pending_gpuq_kick_queues_init(kbdev);
 
@@ -1168,6 +1167,8 @@ int kbase_csf_firmware_late_init(struct kbase_device *kbdev)
 	kbdev->csf.gpu_idle_dur_count =
 		convert_dur_to_idle_count(kbdev, kbdev->csf.gpu_idle_hysteresis_ns, &no_modifier);
 	kbdev->csf.gpu_idle_dur_count_no_modifier = no_modifier;
+
+	kbdev->csf.csg_suspend_timeout_ms = CSG_SUSPEND_TIMEOUT_MS;
 
 	return 0;
 }
@@ -1662,3 +1663,20 @@ void kbase_csf_firmware_mcu_shared_mapping_term(struct kbase_device *kbdev,
 	vunmap(csf_mapping->cpu_addr);
 	kfree(csf_mapping->phys);
 }
+
+#ifdef KBASE_PM_RUNTIME
+
+void kbase_csf_firmware_soi_update(struct kbase_device *kbdev)
+{
+}
+
+void kbase_csf_firmware_glb_idle_timer_update(struct kbase_device *kbdev)
+{
+}
+
+int kbase_csf_firmware_soi_disable_on_scheduler_suspend(struct kbase_device *kbdev)
+{
+	return 0;
+}
+
+#endif /* KBASE_PM_RUNTIME */

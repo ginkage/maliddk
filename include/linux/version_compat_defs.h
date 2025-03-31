@@ -245,6 +245,10 @@ static inline void vm_flags_clear(struct vm_area_struct *vma, vm_flags_t flags)
 {
 	vma->vm_flags &= ~flags;
 }
+static inline void __vm_flags_mod(struct vm_area_struct *vma, vm_flags_t set, vm_flags_t clear)
+{
+	vma->vm_flags = (vma->vm_flags | set) & ~clear;
+}
 #endif
 
 static inline void kbase_unpin_user_buf_page(struct page *page)
@@ -299,29 +303,37 @@ static inline long kbase_pin_user_pages_remote(struct task_struct *tsk, struct m
 #define kbase_totalram_pages() totalram_pages()
 #endif /* KERNEL_VERSION(5, 0, 0) > LINUX_VERSION_CODE */
 
-#ifndef read_poll_timeout_atomic
-#define read_poll_timeout_atomic(op, val, cond, delay_us, timeout_us, delay_before_read, args...) \
-	({                                                                                        \
-		const u64 __timeout_us = (timeout_us);                                            \
-		s64 __left_ns = __timeout_us * NSEC_PER_USEC;                                     \
-		const unsigned long __delay_us = (delay_us);                                      \
-		const u64 __delay_ns = __delay_us * NSEC_PER_USEC;                                \
-		if (delay_before_read && __delay_us)                                              \
-			udelay(__delay_us);                                                       \
-		if (__timeout_us)                                                                 \
-			__left_ns -= __delay_ns;                                                  \
-		do {                                                                              \
-			(val) = op(args);                                                         \
-			if (__timeout_us) {                                                       \
-				if (__delay_us) {                                                 \
-					udelay(__delay_us);                                       \
-					__left_ns -= __delay_ns;                                  \
-				}                                                                 \
-				__left_ns--;                                                      \
-			}                                                                         \
-		} while (!(cond) && (!__timeout_us || (__left_ns > 0)));                          \
-		(cond) ? 0 : -ETIMEDOUT;                                                          \
+/* For kernel versions from 6.5 onward, the read_poll_timeout_atomic() implementation does not
+ * suit our usecase where we have a delay_us of zero. This causes the timeout to take allot longer
+ * than expected. mali_read_poll_timeout_atomic() is the previous kernel implementation with the
+ * desired timekeeping.
+ */
+#define mali_read_poll_timeout_atomic(op, val, cond, delay_us, timeout_us, delay_before_read, \
+				      args...)                                                \
+	({                                                                                    \
+		u64 __timeout_us = (timeout_us);                                              \
+		unsigned long __delay_us = (delay_us);                                        \
+		ktime_t __timeout = ktime_add_us(ktime_get(), __timeout_us);                  \
+		if (delay_before_read && __delay_us)                                          \
+			udelay(__delay_us);                                                   \
+		for (;;) {                                                                    \
+			(val) = op(args);                                                     \
+			if (cond)                                                             \
+				break;                                                        \
+			if (__timeout_us && ktime_compare(ktime_get(), __timeout) > 0) {      \
+				(val) = op(args);                                             \
+				break;                                                        \
+			}                                                                     \
+			if (__delay_us)                                                       \
+				udelay(__delay_us);                                           \
+		}                                                                             \
+		(cond) ? 0 : -ETIMEDOUT;                                                      \
 	})
+
+#ifndef read_poll_timeout_atomic
+#define read_poll_timeout_atomic(op, val, cond, delay_us, timeout_us, delay_before_read, ...) \
+	mali_read_poll_timeout_atomic(op, val, cond, delay_us, timeout_us, delay_before_read, \
+				      __VA_ARGS__)
 #endif
 
 #if (KERNEL_VERSION(4, 11, 0) > LINUX_VERSION_CODE)
@@ -357,7 +369,7 @@ static inline long kbase_pin_user_pages_remote(struct task_struct *tsk, struct m
 #define KBASE_REGISTER_SHRINKER(reclaim, name, priv_data) register_shrinker(reclaim)
 
 #elif ((KERNEL_VERSION(6, 7, 0) > LINUX_VERSION_CODE) && \
-	!(defined(__ANDROID_COMMON_KERNEL__) && (KERNEL_VERSION(6, 6, 0) == LINUX_VERSION_CODE)))
+       !(defined(__ANDROID_COMMON_KERNEL__) && (KERNEL_VERSION(6, 6, 0) == LINUX_VERSION_CODE)))
 #define KBASE_REGISTER_SHRINKER(reclaim, name, priv_data) register_shrinker(reclaim, name)
 
 #else
@@ -370,7 +382,7 @@ static inline long kbase_pin_user_pages_remote(struct task_struct *tsk, struct m
 #endif /* KERNEL_VERSION(6, 0, 0) > LINUX_VERSION_CODE */
 
 #if ((KERNEL_VERSION(6, 7, 0) > LINUX_VERSION_CODE) && \
-	!(defined(__ANDROID_COMMON_KERNEL__) && (KERNEL_VERSION(6, 6, 0) == LINUX_VERSION_CODE)))
+     !(defined(__ANDROID_COMMON_KERNEL__) && (KERNEL_VERSION(6, 6, 0) == LINUX_VERSION_CODE)))
 #define KBASE_UNREGISTER_SHRINKER(reclaim) unregister_shrinker(&reclaim)
 #define KBASE_GET_KBASE_DATA_FROM_SHRINKER(s, type, var) container_of(s, type, var)
 #define DEFINE_KBASE_SHRINKER struct shrinker
@@ -392,6 +404,13 @@ static inline long kbase_pin_user_pages_remote(struct task_struct *tsk, struct m
 #endif
 #ifndef __maybe_unused
 #define __maybe_unused __attribute__((unused))
+#endif
+
+/* Definition of struct defined as extern in of.h */
+#if KERNEL_VERSION(6, 3, 0) <= LINUX_VERSION_CODE
+#define mali_kobj_type const struct kobj_type
+#else
+#define mali_kobj_type struct kobj_type
 #endif
 
 #endif /* _VERSION_COMPAT_DEFS_H_ */
