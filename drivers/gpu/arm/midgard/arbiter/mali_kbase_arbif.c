@@ -206,6 +206,7 @@ static int kbase_arbif_of_init(struct kbase_device *kbdev)
 	}
 
 	kbdev->arb.arb_if = arb_if;
+
 	return 0;
 }
 
@@ -220,7 +221,6 @@ static void kbase_arbif_of_term(struct kbase_device *kbdev)
 	}
 	kbdev->arb.arb_dev = NULL;
 }
-
 
 /**
  * kbase_arbif_init() - Kbase Arbiter interface initialisation.
@@ -283,9 +283,7 @@ int kbase_arbif_init(struct kbase_device *kbdev)
 	return 0;
 
 failure_term:
-	{
-		kbase_arbif_of_term(kbdev);
-	}
+	kbase_arbif_of_term(kbdev);
 
 	if (err != -EPROBE_DEFER)
 		err = -EFAULT;
@@ -305,9 +303,7 @@ void kbase_arbif_destroy(struct kbase_device *kbdev)
 	if (arb_if && arb_if->vm_ops.vm_arb_unregister_dev)
 		arb_if->vm_ops.vm_arb_unregister_dev(kbdev->arb.arb_if);
 
-	{
-		kbase_arbif_of_term(kbdev);
-	}
+	kbase_arbif_of_term(kbdev);
 	kbdev->arb.arb_if = NULL;
 }
 

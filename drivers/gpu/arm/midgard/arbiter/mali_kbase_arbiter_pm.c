@@ -412,12 +412,11 @@ void kbase_arbiter_pm_vm_stopped(struct kbase_device *kbdev)
 		kbase_arbiter_pm_vm_state_str(arb_vm_state->vm_state));
 
 	/*
-	 * Release the interrupts on external arb_if to address Xen requirements.
-	 * Interrupts are not released with internal arb_if as the IRQs are required
-	 * to handle messaging to/from Arbiter/Resource Group.
+	 * Release the interrupts to address Xen requirements.
+	 * Interrupts are not released for PTM as it has dedicated IRQs per VM.
 	 */
-	if (arb_vm_state->interrupts_installed
-	) {
+	if (arb_vm_state->interrupts_installed &&
+	    kbdev->gpu_props.gpu_id.product_model != GPU_ID_PRODUCT_TBAX) {
 		arb_vm_state->interrupts_installed = false;
 		kbase_release_interrupts(kbdev);
 	}
@@ -532,14 +531,14 @@ static void kbase_arbiter_pm_vm_gpu_start(struct kbase_device *kbdev)
 		break;
 	case KBASE_VM_STATE_STOPPED_GPU_REQUESTED:
 		kbase_arbiter_pm_vm_set_state(kbdev, KBASE_VM_STATE_STARTING);
-		arb_vm_state->interrupts_installed = true;
+
 		/*
-		 * Re-install interrupts that were released for external arb_if to
-		 * address Xen requirements. Interrupts are not released with internal
-		 * arb_if as the IRQs are required to handle messaging to/from
-		 * Arbiter/Resource Group.
+		 * Re-install interrupts that were released on VM_STOP to address
+		 * Xen requirements. Interrupts are not released on VM_STOP for
+		 * PTM as it has dedicated IRQs per VM.
 		 */
-		{
+		if (kbdev->gpu_props.gpu_id.product_model != GPU_ID_PRODUCT_TBAX) {
+			arb_vm_state->interrupts_installed = true;
 			kbase_install_interrupts(kbdev);
 		}
 		/*

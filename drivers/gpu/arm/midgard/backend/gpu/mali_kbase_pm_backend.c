@@ -1202,7 +1202,8 @@ int kbase_pm_handle_runtime_suspend(struct kbase_device *kbdev)
 	 * the fact that pm.lock is released before invoking Scheduler function
 	 * to suspend the CSGs.
 	 */
-	if (kbdev->pm.active_count || kbdev->pm.backend.poweroff_wait_in_progress) {
+	if (kbdev->pm.active_count || kbdev->pm.backend.poweroff_wait_in_progress ||
+	    kbdev->pm.runtime_active) {
 		dev_dbg(kbdev->dev, "Device became active on runtime suspend");
 		ret = -EBUSY;
 		goto unlock;
