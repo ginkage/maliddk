@@ -360,7 +360,6 @@ static void kbase_gpuprops_calculate_props(
 		gpu_props->thread_props.tls_alloc =
 				gpu_props->raw_props.thread_tls_alloc;
 
-#if MALI_USE_CSF
 	gpu_props->thread_props.max_registers =
 		KBASE_UBFX32(gpu_props->raw_props.thread_features, 0U, 22);
 	gpu_props->thread_props.impl_tech =
@@ -368,16 +367,6 @@ static void kbase_gpuprops_calculate_props(
 	gpu_props->thread_props.max_task_queue =
 		KBASE_UBFX32(gpu_props->raw_props.thread_features, 24U, 8);
 	gpu_props->thread_props.max_thread_group_split = 0;
-#else
-	gpu_props->thread_props.max_registers =
-		KBASE_UBFX32(gpu_props->raw_props.thread_features, 0U, 16);
-	gpu_props->thread_props.max_task_queue =
-		KBASE_UBFX32(gpu_props->raw_props.thread_features, 16U, 8);
-	gpu_props->thread_props.max_thread_group_split =
-		KBASE_UBFX32(gpu_props->raw_props.thread_features, 24U, 6);
-	gpu_props->thread_props.impl_tech =
-		KBASE_UBFX32(gpu_props->raw_props.thread_features, 30U, 2);
-#endif
 
 	/* If values are not specified, then use defaults */
 	if (gpu_props->thread_props.max_registers == 0) {
@@ -486,10 +475,6 @@ int kbase_gpuprops_set_features(struct kbase_device *kbdev)
 	 */
 	gpu_props->raw_props.core_features = regdump.core_features;
 
-#if !MALI_USE_CSF
-	gpu_props->core_props.num_exec_engines =
-		KBASE_UBFX32(gpu_props->raw_props.core_features, 0, 4);
-#endif
 
 	return err;
 }
@@ -692,15 +677,11 @@ static struct {
 	PROP(TEXTURE_FEATURES_3, core_props.texture_features[3]),
 	PROP(GPU_AVAILABLE_MEMORY_SIZE, core_props.gpu_available_memory_size),
 
-#if MALI_USE_CSF
 #define BACKWARDS_COMPAT_PROP(name, type)                                                          \
 	{                                                                                          \
 		KBASE_GPUPROP_##name, SIZE_MAX, sizeof(type)                                       \
 	}
 	BACKWARDS_COMPAT_PROP(NUM_EXEC_ENGINES, u8),
-#else
-	PROP(NUM_EXEC_ENGINES, core_props.num_exec_engines),
-#endif
 
 	PROP(L2_LOG2_LINE_SIZE, l2_props.log2_line_size),
 	PROP(L2_LOG2_CACHE_SIZE, l2_props.log2_cache_size),

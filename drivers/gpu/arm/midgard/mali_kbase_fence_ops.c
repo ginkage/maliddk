@@ -41,13 +41,9 @@ kbase_fence_get_timeline_name(struct fence *fence)
 kbase_fence_get_timeline_name(struct dma_fence *fence)
 #endif
 {
-#if MALI_USE_CSF
 	struct kbase_kcpu_dma_fence *kcpu_fence = (struct kbase_kcpu_dma_fence *)fence;
 
 	return kcpu_fence->metadata->timeline_name;
-#else
-	return KBASE_TIMELINE_NAME;
-#endif /* MALI_USE_CSF */
 }
 
 static bool
@@ -76,7 +72,6 @@ kbase_fence_fence_value_str(struct dma_fence *fence, char *str, int size)
 		pr_err("Fail to encode fence seqno to string");
 }
 
-#if MALI_USE_CSF
 static void
 #if (KERNEL_VERSION(4, 10, 0) > LINUX_VERSION_CODE)
 kbase_fence_release(struct fence *fence)
@@ -89,7 +84,6 @@ kbase_fence_release(struct dma_fence *fence)
 	kbase_kcpu_dma_fence_meta_put(kcpu_fence->metadata);
 	kfree(kcpu_fence);
 }
-#endif
 
 #if (KERNEL_VERSION(4, 10, 0) > LINUX_VERSION_CODE)
 extern const struct fence_ops kbase_fence_ops; /* silence checker warning */
@@ -101,11 +95,7 @@ const struct dma_fence_ops kbase_fence_ops = { .wait = dma_fence_default_wait,
 					   .get_driver_name = kbase_fence_get_driver_name,
 					   .get_timeline_name = kbase_fence_get_timeline_name,
 					   .enable_signaling = kbase_fence_enable_signaling,
-#if MALI_USE_CSF
 					   .fence_value_str = kbase_fence_fence_value_str,
 					   .release = kbase_fence_release
-#else
-					    .fence_value_str = kbase_fence_fence_value_str
-#endif
 };
 KBASE_EXPORT_TEST_API(kbase_fence_ops);

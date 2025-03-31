@@ -90,13 +90,8 @@ static inline void kbase_process_page_usage_inc(struct kbase_context *kctx,
 /* inner & outer shareable coherency */
 #define KBASE_REG_SHARE_BOTH (1ul << 10)
 
-#if MALI_USE_CSF
 /* Space for 8 different zones */
 #define KBASE_REG_ZONE_BITS 3
-#else
-/* Space for 4 different zones */
-#define KBASE_REG_ZONE_BITS 2
-#endif
 
 /* The bits 11-13 (inclusive) of the kbase_va_region flag are reserved
  * for information about the zone in which it was allocated.
@@ -132,7 +127,6 @@ static inline void kbase_process_page_usage_inc(struct kbase_context *kctx,
 /* Imported buffer is padded? */
 #define KBASE_REG_IMPORT_PAD (1ul << 21)
 
-#if MALI_USE_CSF
 /* CSF event memory */
 #define KBASE_REG_CSF_EVENT (1ul << 22)
 /* Bit 23 is reserved.
@@ -140,17 +134,6 @@ static inline void kbase_process_page_usage_inc(struct kbase_context *kctx,
  * Do not remove, use the next unreserved bit for new flags
  */
 #define KBASE_REG_RESERVED_BIT_23 (1ul << 23)
-#else
-/* Bit 22 is reserved.
- *
- * Do not remove, use the next unreserved bit for new flags
- */
-#define KBASE_REG_RESERVED_BIT_22 (1ul << 22)
-/* The top of the initial commit is aligned to extension pages.
- * Extent must be a power of 2
- */
-#define KBASE_REG_TILER_ALIGN_TOP (1ul << 23)
-#endif /* MALI_USE_CSF */
 
 /* Bit 24 is currently unused and is available for use for a new flag */
 
@@ -182,34 +165,18 @@ static inline void kbase_process_page_usage_inc(struct kbase_context *kctx,
 /* Allocation is actively used for JIT memory */
 #define KBASE_REG_ACTIVE_JIT_ALLOC (1ul << 28)
 
-#if MALI_USE_CSF
 /* This flag only applies to allocations in the EXEC_FIXED_VA and FIXED_VA
  * memory zones, and it determines whether they were created with a fixed
  * GPU VA address requested by the user.
  */
 #define KBASE_REG_FIXED_ADDRESS (1ul << 29)
-#else
-#define KBASE_REG_RESERVED_BIT_29 (1ul << 29)
-#endif
 
 #define KBASE_REG_ZONE_CUSTOM_VA_BASE (0x100000000ULL >> PAGE_SHIFT)
 
-#if MALI_USE_CSF
 /* only used with 32-bit clients */
 /* On a 32bit platform, custom VA should be wired from 4GB to 2^(43).
  */
 #define KBASE_REG_ZONE_CUSTOM_VA_SIZE (((1ULL << 43) >> PAGE_SHIFT) - KBASE_REG_ZONE_CUSTOM_VA_BASE)
-#else
-/* only used with 32-bit clients */
-/* On a 32bit platform, custom VA should be wired from 4GB to the VA limit of the
- * GPU. Unfortunately, the Linux mmap() interface limits us to 2^32 pages (2^44
- * bytes, see mmap64 man page for reference).  So we put the default limit to the
- * maximum possible on Linux and shrink it down, if required by the GPU, during
- * initialization.
- */
-#define KBASE_REG_ZONE_CUSTOM_VA_SIZE (((1ULL << 44) >> PAGE_SHIFT) - KBASE_REG_ZONE_CUSTOM_VA_BASE)
-/* end 32-bit clients only */
-#endif
 
 /* The starting address and size of the GPU-executable zone are dynamic
  * and depend on the platform and the number of pages requested by the
@@ -218,7 +185,6 @@ static inline void kbase_process_page_usage_inc(struct kbase_context *kctx,
 #define KBASE_REG_ZONE_EXEC_VA_MAX_PAGES ((1ULL << 32) >> PAGE_SHIFT) /* 4 GB */
 #define KBASE_REG_ZONE_EXEC_VA_SIZE KBASE_REG_ZONE_EXEC_VA_MAX_PAGES
 
-#if MALI_USE_CSF
 #define KBASE_REG_ZONE_MCU_SHARED_BASE (0x04000000ULL >> PAGE_SHIFT)
 #define MCU_SHARED_ZONE_SIZE (((0x08000000ULL) >> PAGE_SHIFT) - KBASE_REG_ZONE_MCU_SHARED_BASE)
 
@@ -240,7 +206,6 @@ static inline void kbase_process_page_usage_inc(struct kbase_context *kctx,
 #define KBASE_REG_ZONE_FIXED_VA_END_64 ((1ULL << 48) >> PAGE_SHIFT)
 #define KBASE_REG_ZONE_FIXED_VA_END_32 ((1ULL << 44) >> PAGE_SHIFT)
 
-#endif
 
 /*
  * A CPU mapping
@@ -703,11 +668,7 @@ struct kbase_va_region {
  */
 static inline bool kbase_is_ctx_reg_zone(enum kbase_memory_zone zone)
 {
-#if MALI_USE_CSF
 	return !(zone == MCU_SHARED_ZONE);
-#else
-	return true;
-#endif
 }
 
 /* Special marker for failed JIT allocations that still must be marked as
@@ -1887,8 +1848,9 @@ static inline dma_addr_t kbase_dma_addr_from_tagged(struct tagged_addr tagged_pa
 {
 	phys_addr_t pa = as_phys_addr_t(tagged_pa);
 	struct page *page = pfn_to_page(PFN_DOWN(pa));
-	dma_addr_t dma_addr =
-		is_huge(tagged_pa) ? kbase_dma_addr_as_priv(page) : kbase_dma_addr(page);
+	dma_addr_t dma_addr = (is_huge(tagged_pa) || is_partial(tagged_pa)) ?
+					    kbase_dma_addr_as_priv(page) :
+					    kbase_dma_addr(page);
 
 	return dma_addr;
 }
@@ -2087,9 +2049,6 @@ static inline void
 kbase_jit_request_phys_increase_locked(struct kbase_context *kctx,
 				       size_t needed_pages)
 {
-#if !MALI_USE_CSF
-	lockdep_assert_held(&kctx->jctx.lock);
-#endif /* !MALI_USE_CSF */
 	lockdep_assert_held(&kctx->reg_lock);
 	lockdep_assert_held(&kctx->jit_evict_lock);
 
@@ -2127,9 +2086,6 @@ kbase_jit_request_phys_increase_locked(struct kbase_context *kctx,
 static inline void kbase_jit_request_phys_increase(struct kbase_context *kctx,
 						   size_t needed_pages)
 {
-#if !MALI_USE_CSF
-	lockdep_assert_held(&kctx->jctx.lock);
-#endif /* !MALI_USE_CSF */
 	lockdep_assert_held(&kctx->reg_lock);
 
 	mutex_lock(&kctx->jit_evict_lock);
@@ -2313,7 +2269,6 @@ static inline void kbase_mem_pool_unlock(struct kbase_mem_pool *pool)
  */
 void kbase_mem_evictable_mark_reclaim(struct kbase_mem_phy_alloc *alloc);
 
-#if MALI_USE_CSF
 /**
  * kbase_link_event_mem_page - Add the new event memory region to the per
  *                             context list of event pages.
@@ -2369,7 +2324,6 @@ int kbase_mcu_shared_interface_region_tracker_init(struct kbase_device *kbdev);
  * @kbdev: Pointer to the kbase device
  */
 void kbase_mcu_shared_interface_region_tracker_term(struct kbase_device *kbdev);
-#endif
 
 /**
  * kbase_mem_umm_map - Map dma-buf

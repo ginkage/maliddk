@@ -72,7 +72,6 @@ enum kbase_l2_core_state {
 #undef KBASEP_L2_STATE
 };
 
-#if MALI_USE_CSF
 /*
  * enum kbase_mcu_state - The states used for the MCU state machine.
  */
@@ -81,7 +80,6 @@ enum kbase_mcu_state {
 #include "mali_kbase_pm_mcu_states.h"
 #undef KBASEP_MCU_STATE
 };
-#endif
 
 /*
  * enum kbase_shader_core_state - The states used for the shaders' state machine.
@@ -114,12 +112,7 @@ enum kbase_shader_core_state {
 struct kbasep_pm_metrics {
 	u32 time_busy;
 	u32 time_idle;
-#if MALI_USE_CSF
 	u32 time_in_protm;
-#else
-	u32 busy_cl[2];
-	u32 busy_gl;
-#endif
 };
 
 /**
@@ -150,14 +143,8 @@ struct kbasep_pm_metrics {
  */
 struct kbasep_pm_metrics_state {
 	ktime_t time_period_start;
-#if MALI_USE_CSF
 	void *ipa_control_client;
 	bool skip_gpu_active_sanity_check;
-#else
-	bool gpu_active;
-	u32 active_cl_ctx[2];
-	u32 active_gl_ctx[3];
-#endif
 	spinlock_t lock;
 
 	void *platform_data;
@@ -447,14 +434,11 @@ struct kbase_pm_backend_data {
 
 	u64 ca_cores_enabled;
 
-#if MALI_USE_CSF
 	enum kbase_mcu_state mcu_state;
-#endif
 	enum kbase_l2_core_state l2_state;
 	enum kbase_shader_core_state shaders_state;
 	u64 shaders_avail;
 	u64 shaders_desired_mask;
-#if MALI_USE_CSF
 	bool mcu_desired;
 	bool policy_change_clamp_state_to_off;
 	unsigned int csf_pm_sched_flags;
@@ -470,20 +454,12 @@ struct kbase_pm_backend_data {
 	bool gpu_wakeup_override;
 	bool db_mirror_interrupt_enabled;
 #endif
-#endif
 	bool l2_desired;
 	bool l2_always_on;
 	bool shaders_desired;
 
 	bool in_reset;
 
-#if !MALI_USE_CSF
-	bool partial_shaderoff;
-
-	bool protected_entry_transition_override;
-	bool protected_transition_override;
-	int protected_l2_override;
-#endif
 
 	bool hwcnt_desired;
 	bool hwcnt_disabled;
@@ -496,7 +472,6 @@ struct kbase_pm_backend_data {
 	struct work_struct gpu_clock_control_work;
 };
 
-#if MALI_USE_CSF
 /* CSF PM flag, signaling that the MCU shader Core should be kept on */
 #define  CSF_DYNAMIC_PM_CORE_KEEP_ON (1 << 0)
 /* CSF PM flag, signaling no scheduler suspension on idle groups */
@@ -511,7 +486,6 @@ struct kbase_pm_backend_data {
 #define COARSE_ON_DEMAND_PM_SCHED_FLAGS (0)
 #if !MALI_CUSTOMER_RELEASE
 #define ALWAYS_ON_DEMAND_PM_SCHED_FLAGS (CSF_DYNAMIC_PM_SCHED_IGNORE_IDLE)
-#endif
 #endif
 
 /* List of policy IDs */
@@ -636,14 +610,12 @@ struct kbase_pm_policy {
 
 	enum kbase_pm_policy_id id;
 
-#if MALI_USE_CSF
 	/* Policy associated with CSF PM scheduling operational flags.
 	 * There are pre-defined required flags exist for each of the
 	 * ARM released policies, such as 'always_on', 'coarse_demand'
 	 * and etc.
 	 */
 	unsigned int pm_sched_flags;
-#endif
 };
 
 #endif /* _KBASE_PM_HWACCESS_DEFS_H_ */

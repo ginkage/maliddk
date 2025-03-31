@@ -49,20 +49,10 @@ int kbase_backend_gpuprops_get(struct kbase_device *kbdev,
 				GPU_CONTROL_REG(MMU_FEATURES));
 	registers.as_present = kbase_reg_read(kbdev,
 				GPU_CONTROL_REG(AS_PRESENT));
-#if !MALI_USE_CSF
-	registers.js_present = kbase_reg_read(kbdev,
-				GPU_CONTROL_REG(JS_PRESENT));
-#else /* !MALI_USE_CSF */
 	registers.js_present = 0;
-#endif /* !MALI_USE_CSF */
 
 	for (i = 0; i < GPU_MAX_JOB_SLOTS; i++)
-#if !MALI_USE_CSF
-		registers.js_features[i] = kbase_reg_read(kbdev,
-				GPU_CONTROL_REG(JS_FEATURES_REG(i)));
-#else /* !MALI_USE_CSF */
 		registers.js_features[i] = 0;
-#endif /* !MALI_USE_CSF */
 
 	for (i = 0; i < BASE_GPU_NUM_TEXTURE_FEATURES_REGISTERS; i++)
 		registers.texture_features[i] = kbase_reg_read(kbdev,

@@ -488,11 +488,7 @@ struct mali_base_gpu_coherent_group_info {
 	struct mali_base_gpu_coherent_group group[BASE_MAX_COHERENT_GROUPS];
 };
 
-#if MALI_USE_CSF
 #include "csf/mali_base_csf_kernel.h"
-#else
-#include "jm/mali_base_jm_kernel.h"
-#endif
 
 /**
  * struct gpu_raw_gpu_props - A complete description of the GPU's Hardware

@@ -21,11 +21,9 @@
 
 #include <mali_kbase.h>
 #include <mali_kbase_hwaccess_time.h>
-#if MALI_USE_CSF
 #include <asm/arch_timer.h>
 #include <linux/gcd.h>
 #include <csf/mali_kbase_csf_timeout.h>
-#endif
 #include <device/mali_kbase_device.h>
 #include <backend/gpu/mali_kbase_pm_internal.h>
 #include <mali_kbase_config_defaults.h>
@@ -36,7 +34,6 @@ struct kbase_timeout_info {
 	u64 timeout_cycles;
 };
 
-#if MALI_USE_CSF
 static struct kbase_timeout_info timeout_info[KBASE_TIMEOUT_SELECTOR_COUNT] = {
 	[CSF_FIRMWARE_TIMEOUT] = { "CSF_FIRMWARE_TIMEOUT", MIN(CSF_FIRMWARE_TIMEOUT_CYCLES,
 							       CSF_FIRMWARE_PING_TIMEOUT_CYCLES) },
@@ -54,14 +51,6 @@ static struct kbase_timeout_info timeout_info[KBASE_TIMEOUT_SELECTOR_COUNT] = {
 	[KCPU_FENCE_SIGNAL_TIMEOUT] = { "KCPU_FENCE_SIGNAL_TIMEOUT",
 					KCPU_FENCE_SIGNAL_TIMEOUT_CYCLES },
 };
-#else
-static struct kbase_timeout_info timeout_info[KBASE_TIMEOUT_SELECTOR_COUNT] = {
-	[MMU_AS_INACTIVE_WAIT_TIMEOUT] = { "MMU_AS_INACTIVE_WAIT_TIMEOUT",
-					   MMU_AS_INACTIVE_WAIT_TIMEOUT_CYCLES },
-	[JM_DEFAULT_JS_FREE_TIMEOUT] = { "JM_DEFAULT_JS_FREE_TIMEOUT",
-					 JM_DEFAULT_JS_FREE_TIMEOUT_CYCLES },
-};
-#endif
 
 void kbase_backend_get_gpu_time_norequest(struct kbase_device *kbdev,
 					  u64 *cycle_counter,
@@ -95,50 +84,12 @@ void kbase_backend_get_gpu_time_norequest(struct kbase_device *kbdev,
 #endif
 }
 
-#if !MALI_USE_CSF
-/**
- * timedwait_cycle_count_active() - Timed wait till CYCLE_COUNT_ACTIVE is active
- *
- * @kbdev: Kbase device
- *
- * Return: true if CYCLE_COUNT_ACTIVE is active within the timeout.
- */
-static bool timedwait_cycle_count_active(struct kbase_device *kbdev)
-{
-#if IS_ENABLED(CONFIG_MALI_NO_MALI)
-	return true;
-#else
-	bool success = false;
-	const unsigned int timeout = 100;
-	const unsigned long remaining = jiffies + msecs_to_jiffies(timeout);
-
-	while (time_is_after_jiffies(remaining)) {
-		if ((kbase_reg_read(kbdev, GPU_CONTROL_REG(GPU_STATUS)) &
-		     GPU_STATUS_CYCLE_COUNT_ACTIVE)) {
-			success = true;
-			break;
-		}
-	}
-	return success;
-#endif
-}
-#endif
 
 void kbase_backend_get_gpu_time(struct kbase_device *kbdev, u64 *cycle_counter,
 				u64 *system_time, struct timespec64 *ts)
 {
-#if !MALI_USE_CSF
-	kbase_pm_request_gpu_cycle_counter(kbdev);
-	WARN_ONCE(kbdev->pm.backend.l2_state != KBASE_L2_ON,
-		  "L2 not powered up");
-	WARN_ONCE((!timedwait_cycle_count_active(kbdev)),
-		  "Timed out on CYCLE_COUNT_ACTIVE");
-#endif
 	kbase_backend_get_gpu_time_norequest(kbdev, cycle_counter, system_time,
 					     ts);
-#if !MALI_USE_CSF
-	kbase_pm_release_gpu_cycle_counter(kbdev);
-#endif
 }
 
 static u64 kbase_device_get_scaling_frequency(struct kbase_device *kbdev)
@@ -239,7 +190,6 @@ static int kbase_timeout_scaling_init(struct kbase_device *kbdev)
 	for (selector = 0; selector < KBASE_TIMEOUT_SELECTOR_COUNT; selector++) {
 		u32 cycle_multiplier = 1;
 		u64 nr_cycles = timeout_info[selector].timeout_cycles;
-#if MALI_USE_CSF
 		/* Special case: the scheduler progress timeout can be set manually,
 		 * and does not have a canonical length defined in the headers. Hence,
 		 * we query it once upon startup to get a baseline, and change it upon
@@ -247,7 +197,6 @@ static int kbase_timeout_scaling_init(struct kbase_device *kbdev)
 		 */
 		if (selector == CSF_SCHED_PROTM_PROGRESS_TIMEOUT)
 			nr_cycles = kbase_csf_timeout_get(kbdev);
-#endif
 
 		/* Since we are in control of the iteration bounds for the selector,
 		 * we don't have to worry about bounds checking when setting the timeout.
@@ -285,7 +234,6 @@ u64 kbase_backend_get_cycle_cnt(struct kbase_device *kbdev)
 	return lo | (((u64) hi1) << 32);
 }
 
-#if MALI_USE_CSF
 u64 __maybe_unused kbase_backend_time_convert_gpu_to_cpu(struct kbase_device *kbdev, u64 gpu_ts)
 {
 	if (WARN_ON(!kbdev))
@@ -312,12 +260,10 @@ static void get_cpu_gpu_time(struct kbase_device *kbdev, u64 *cpu_ts, u64 *gpu_t
 	if (cpu_ts)
 		*cpu_ts = ts.tv_sec * NSEC_PER_SEC + ts.tv_nsec;
 }
-#endif
 
 int kbase_backend_time_init(struct kbase_device *kbdev)
 {
 	int err = 0;
-#if MALI_USE_CSF
 	u64 cpu_ts = 0;
 	u64 gpu_ts = 0;
 	u64 freq;
@@ -346,17 +292,14 @@ int kbase_backend_time_init(struct kbase_device *kbdev)
 
 	kbdev->backend_time.offset = cpu_ts - div64_u64(gpu_ts * kbdev->backend_time.multiplier,
 							kbdev->backend_time.divisor);
-#endif
 
 	if (kbase_timeout_scaling_init(kbdev)) {
 		dev_warn(kbdev->dev, "Could not initialize timeout scaling");
 		err = -EINVAL;
 	}
 
-#if MALI_USE_CSF
 disable_registers:
 	kbase_pm_register_access_disable(kbdev);
-#endif
 
 	return err;
 }

@@ -163,11 +163,7 @@ int dummy_array[] = {
 	KBASE_KTRACE_CODE_MAKE_CODE(ARB_VM_EVT),
 #endif
 
-#if MALI_USE_CSF
 #include "debug/backend/mali_kbase_debug_ktrace_codes_csf.h"
-#else
-#include "debug/backend/mali_kbase_debug_ktrace_codes_jm.h"
-#endif
 	/*
 	 * Unused code just to make it easier to not have a comma at the end.
 	 * All other codes MUST come before this

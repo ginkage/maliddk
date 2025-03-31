@@ -53,11 +53,7 @@ static void serve_job_irq(struct work_struct *work)
 
 			/* Handle the IRQ */
 			spin_lock_irqsave(&kbdev->hwaccess_lock, flags);
-#if MALI_USE_CSF
 			kbase_csf_interrupt(kbdev, val);
-#else
-			kbase_job_done(kbdev, val);
-#endif
 			spin_unlock_irqrestore(&kbdev->hwaccess_lock, flags);
 		}
 	}

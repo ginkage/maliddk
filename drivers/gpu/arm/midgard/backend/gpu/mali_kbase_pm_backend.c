@@ -28,14 +28,8 @@
 #include <mali_kbase_config_defaults.h>
 
 #include <mali_kbase_pm.h>
-#if !MALI_USE_CSF
-#include <mali_kbase_hwaccess_jm.h>
-#include <backend/gpu/mali_kbase_js_internal.h>
-#include <backend/gpu/mali_kbase_jm_internal.h>
-#else
 #include <linux/pm_runtime.h>
 #include <mali_kbase_reset_gpu.h>
-#endif /* !MALI_USE_CSF */
 #include <hwcnt/mali_kbase_hwcnt_context.h>
 #include <backend/gpu/mali_kbase_pm_internal.h>
 #include <backend/gpu/mali_kbase_devfreq.h>
@@ -163,19 +157,12 @@ int kbase_hwaccess_pm_init(struct kbase_device *kbdev)
 #endif /* CONFIG_MALI_DEBUG */
 	init_waitqueue_head(&kbdev->pm.backend.gpu_in_desired_state_wait);
 
-#if !MALI_USE_CSF
-	/* Initialise the metrics subsystem */
-	ret = kbasep_pm_metrics_init(kbdev);
-	if (ret)
-		return ret;
-#else
 	mutex_init(&kbdev->pm.backend.policy_change_lock);
 	kbdev->pm.backend.policy_change_clamp_state_to_off = false;
 	/* Due to dependency on kbase_ipa_control, the metrics subsystem can't
 	 * be initialized here.
 	 */
 	CSTD_UNUSED(ret);
-#endif
 
 	init_waitqueue_head(&kbdev->pm.backend.reset_done_wait);
 	kbdev->pm.backend.reset_done = false;
@@ -246,9 +233,6 @@ pm_state_machine_fail:
 	kbase_pm_policy_term(kbdev);
 	kbase_pm_ca_term(kbdev);
 workq_fail:
-#if !MALI_USE_CSF
-	kbasep_pm_metrics_term(kbdev);
-#endif
 	return -EINVAL;
 }
 
@@ -283,9 +267,7 @@ void kbase_pm_do_poweron(struct kbase_device *kbdev, bool is_resume)
 static void pm_handle_power_off(struct kbase_device *kbdev)
 {
 	struct kbase_pm_backend_data *backend = &kbdev->pm.backend;
-#if MALI_USE_CSF
 	enum kbase_mcu_state mcu_state;
-#endif
 	unsigned long flags;
 
 	lockdep_assert_held(&kbdev->pm.lock);
@@ -303,10 +285,8 @@ static void pm_handle_power_off(struct kbase_device *kbdev)
 	WARN_ON(backend->shaders_state !=
 			KBASE_SHADERS_OFF_CORESTACK_OFF ||
 		backend->l2_state != KBASE_L2_OFF);
-#if MALI_USE_CSF
 	mcu_state = backend->mcu_state;
 	WARN_ON(!kbase_pm_is_mcu_inactive(kbdev, mcu_state));
-#endif
 	spin_unlock_irqrestore(&kbdev->hwaccess_lock, flags);
 
 #if MALI_USE_CSF && defined(KBASE_PM_RUNTIME)
@@ -360,12 +340,6 @@ static void kbase_pm_gpu_poweroff_wait_wq(struct work_struct *data)
 
 	KBASE_KTRACE_ADD(kbdev, PM_POWEROFF_WAIT_WQ, NULL, 0);
 
-#if !MALI_USE_CSF
-	/* Wait for power transitions to complete. We do this with no locks held
-	 * so that we don't deadlock with any pending workqueues.
-	 */
-	kbase_pm_wait_for_desired_state(kbdev);
-#endif
 
 	kbase_pm_lock(kbdev);
 
@@ -376,14 +350,9 @@ static void kbase_pm_gpu_poweroff_wait_wq(struct work_struct *data)
 	if (backend->poweron_required) {
 		backend->poweron_required = false;
 		kbdev->pm.backend.l2_desired = true;
-#if MALI_USE_CSF
 		kbdev->pm.backend.mcu_desired = true;
-#endif
 		kbase_pm_update_state(kbdev);
 		kbase_pm_update_cores_state_nolock(kbdev);
-#if !MALI_USE_CSF
-		kbase_backend_slot_update(kbdev);
-#endif /* !MALI_USE_CSF */
 	}
 	spin_unlock_irqrestore(&kbdev->hwaccess_lock, flags);
 
@@ -535,22 +504,15 @@ static void kbase_pm_hwcnt_disable_worker(struct work_struct *data)
 		 */
 		backend->hwcnt_disabled = true;
 		kbase_pm_update_state(kbdev);
-#if !MALI_USE_CSF
-		kbase_backend_slot_update(kbdev);
-#endif /* !MALI_USE_CSF */
 	} else {
 		/* PM state was updated while we were doing the disable,
 		 * so we need to undo the disable we just performed.
 		 */
-#if MALI_USE_CSF
 		unsigned long lock_flags;
 
 		kbase_csf_scheduler_spin_lock(kbdev, &lock_flags);
-#endif
 		kbase_hwcnt_context_enable(kbdev->hwcnt_gpu_ctx);
-#if MALI_USE_CSF
 		kbase_csf_scheduler_spin_unlock(kbdev, lock_flags);
-#endif
 	}
 
 	spin_unlock_irqrestore(&kbdev->hwaccess_lock, flags);
@@ -644,12 +606,7 @@ void kbase_pm_do_poweroff(struct kbase_device *kbdev)
 	if (kbdev->pm.backend.poweroff_wait_in_progress)
 		goto unlock_hwaccess;
 
-#if MALI_USE_CSF
 	kbdev->pm.backend.mcu_desired = false;
-#else
-	/* Force all cores off */
-	kbdev->pm.backend.shaders_desired = false;
-#endif
 	kbdev->pm.backend.l2_desired = false;
 
 	kbdev->pm.backend.poweroff_wait_in_progress = true;
@@ -714,7 +671,6 @@ int kbase_hwaccess_pm_powerup(struct kbase_device *kbdev,
 		kbase_pm_unlock(kbdev);
 		return ret;
 	}
-#if MALI_USE_CSF
 	kbdev->pm.debug_core_mask =
 		kbdev->gpu_props.props.raw_props.shader_present;
 	spin_lock_irqsave(&kbdev->hwaccess_lock, irq_flags);
@@ -726,12 +682,6 @@ int kbase_hwaccess_pm_powerup(struct kbase_device *kbdev,
 	 */
 	kbdev->pm.backend.shaders_avail = kbase_pm_ca_get_core_mask(kbdev);
 	spin_unlock_irqrestore(&kbdev->hwaccess_lock, irq_flags);
-#else
-	kbdev->pm.debug_core_mask_all = kbdev->pm.debug_core_mask[0] =
-			kbdev->pm.debug_core_mask[1] =
-			kbdev->pm.debug_core_mask[2] =
-			kbdev->gpu_props.props.raw_props.shader_present;
-#endif
 
 	/* Pretend the GPU is active to prevent a power policy turning the GPU
 	 * cores off
@@ -771,12 +721,10 @@ int kbase_hwaccess_pm_powerup(struct kbase_device *kbdev,
 	kbdev->pm.backend.gpu_ready = true;
 
 	/* Turn on the GPU and any cores needed by the policy */
-#if MALI_USE_CSF
 	/* Turn on the L2 caches, needed for firmware boot */
 	spin_lock_irqsave(&kbdev->hwaccess_lock, irq_flags);
 	kbdev->pm.backend.l2_desired = true;
 	spin_unlock_irqrestore(&kbdev->hwaccess_lock, irq_flags);
-#endif
 	kbase_pm_do_poweron(kbdev, false);
 	kbase_pm_unlock(kbdev);
 
@@ -810,15 +758,9 @@ void kbase_hwaccess_pm_term(struct kbase_device *kbdev)
 
 	if (kbdev->pm.backend.hwcnt_disabled) {
 		unsigned long flags;
-#if MALI_USE_CSF
 		kbase_csf_scheduler_spin_lock(kbdev, &flags);
 		kbase_hwcnt_context_enable(kbdev->hwcnt_gpu_ctx);
 		kbase_csf_scheduler_spin_unlock(kbdev, flags);
-#else
-		spin_lock_irqsave(&kbdev->hwaccess_lock, flags);
-		kbase_hwcnt_context_enable(kbdev->hwcnt_gpu_ctx);
-		spin_unlock_irqrestore(&kbdev->hwaccess_lock, flags);
-#endif
 	}
 
 	/* Free any resources the policy allocated */
@@ -826,16 +768,11 @@ void kbase_hwaccess_pm_term(struct kbase_device *kbdev)
 	kbase_pm_policy_term(kbdev);
 	kbase_pm_ca_term(kbdev);
 
-#if !MALI_USE_CSF
-	/* Shut down the metrics subsystem */
-	kbasep_pm_metrics_term(kbdev);
-#else
 	if (WARN_ON(mutex_is_locked(&kbdev->pm.backend.policy_change_lock))) {
 		mutex_lock(&kbdev->pm.backend.policy_change_lock);
 		mutex_unlock(&kbdev->pm.backend.policy_change_lock);
 	}
 	mutex_destroy(&kbdev->pm.backend.policy_change_lock);
-#endif
 
 	destroy_workqueue(kbdev->pm.backend.gpu_poweroff_wait_wq);
 }
@@ -847,14 +784,10 @@ void kbase_pm_power_changed(struct kbase_device *kbdev)
 	spin_lock_irqsave(&kbdev->hwaccess_lock, flags);
 	kbase_pm_update_state(kbdev);
 
-#if !MALI_USE_CSF
-	kbase_backend_slot_update(kbdev);
-#endif /* !MALI_USE_CSF */
 
 	spin_unlock_irqrestore(&kbdev->hwaccess_lock, flags);
 }
 
-#if MALI_USE_CSF
 void kbase_pm_set_debug_core_mask(struct kbase_device *kbdev, u64 new_core_mask)
 {
 	lockdep_assert_held(&kbdev->hwaccess_lock);
@@ -864,28 +797,6 @@ void kbase_pm_set_debug_core_mask(struct kbase_device *kbdev, u64 new_core_mask)
 	kbase_pm_update_dynamic_cores_onoff(kbdev);
 }
 KBASE_EXPORT_TEST_API(kbase_pm_set_debug_core_mask);
-#else
-void kbase_pm_set_debug_core_mask(struct kbase_device *kbdev,
-		u64 new_core_mask_js0, u64 new_core_mask_js1,
-		u64 new_core_mask_js2)
-{
-	lockdep_assert_held(&kbdev->hwaccess_lock);
-	lockdep_assert_held(&kbdev->pm.lock);
-
-	if (kbase_dummy_job_wa_enabled(kbdev)) {
-		dev_warn_once(kbdev->dev, "Change of core mask not supported for slot 0 as dummy job WA is enabled");
-		new_core_mask_js0 = kbdev->pm.debug_core_mask[0];
-	}
-
-	kbdev->pm.debug_core_mask[0] = new_core_mask_js0;
-	kbdev->pm.debug_core_mask[1] = new_core_mask_js1;
-	kbdev->pm.debug_core_mask[2] = new_core_mask_js2;
-	kbdev->pm.debug_core_mask_all = new_core_mask_js0 | new_core_mask_js1 |
-			new_core_mask_js2;
-
-	kbase_pm_update_dynamic_cores_onoff(kbdev);
-}
-#endif /* MALI_USE_CSF */
 
 void kbase_hwaccess_pm_gpu_active(struct kbase_device *kbdev)
 {
@@ -914,17 +825,11 @@ int kbase_hwaccess_pm_suspend(struct kbase_device *kbdev)
 
 	kbase_pm_do_poweroff(kbdev);
 
-#if !MALI_USE_CSF
-	kbase_backend_timer_suspend(kbdev);
-#endif /* !MALI_USE_CSF */
 
 	kbase_pm_unlock(kbdev);
 
 	ret = kbase_pm_wait_for_poweroff_work_complete(kbdev);
 	if (ret) {
-#if !MALI_USE_CSF
-		kbase_backend_timer_resume(kbdev);
-#endif /* !MALI_USE_CSF */
 		return ret;
 	}
 #endif
@@ -954,9 +859,6 @@ void kbase_hwaccess_pm_resume(struct kbase_device *kbdev)
 #endif
 	kbase_pm_do_poweron(kbdev, true);
 
-#if !MALI_USE_CSF
-	kbase_backend_timer_resume(kbdev);
-#endif /* !MALI_USE_CSF */
 
 	kbase_pm_unlock(kbdev);
 }

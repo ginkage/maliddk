@@ -26,11 +26,7 @@
 #include <uapi/gpu/arm/midgard/gpu/mali_kbase_gpu_coherency.h>
 #include <uapi/gpu/arm/midgard/gpu/mali_kbase_gpu_id.h>
 
-#if MALI_USE_CSF
 #include "backend/mali_kbase_gpu_regmap_csf.h"
-#else
-#include "backend/mali_kbase_gpu_regmap_jm.h"
-#endif
 
 /* GPU_U definition */
 #ifdef __ASSEMBLER__

@@ -96,7 +96,6 @@ static int busy_wait_cache_operation(struct kbase_device *kbdev, u32 irq_bit)
 	return 0;
 }
 
-#if MALI_USE_CSF
 #define U64_LO_MASK ((1ULL << 32) - 1)
 #define U64_HI_MASK (~U64_LO_MASK)
 
@@ -127,7 +126,6 @@ int kbase_gpu_cache_flush_pa_range_and_busy_wait(struct kbase_device *kbdev, phy
 
 	return ret;
 }
-#endif /* MALI_USE_CSF */
 
 int kbase_gpu_cache_flush_and_busy_wait(struct kbase_device *kbdev,
 					u32 flush_op)
