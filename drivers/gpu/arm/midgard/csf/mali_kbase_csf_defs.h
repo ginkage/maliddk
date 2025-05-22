@@ -1,7 +1,7 @@
 /* SPDX-License-Identifier: GPL-2.0 WITH Linux-syscall-note */
 /*
  *
- * (C) COPYRIGHT 2018-2024 ARM Limited. All rights reserved.
+ * (C) COPYRIGHT 2018-2025 ARM Limited. All rights reserved.
  *
  * This program is free software and is provided to you under the terms of the
  * GNU General Public License version 2 as published by the Free Software
@@ -629,12 +629,6 @@ struct kbase_queue_group {
 	void *csg_reg;
 	u8 csg_reg_bind_retries;
 	u32 sched_act_seq_num;
-#if IS_ENABLED(CONFIG_MALI_TRACE_POWER_GPU_WORK_PERIOD)
-	/**
-	 * @prev_act: Previous CSG activity transition in a GPU metrics.
-	 */
-	bool prev_act;
-#endif
 };
 
 /**
@@ -932,6 +926,20 @@ struct kbase_csf_reset_gpu {
 	atomic_t state;
 };
 
+#if IS_ENABLED(CONFIG_MALI_TRACE_POWER_GPU_WORK_PERIOD)
+/**
+ * enum gpu_metrics_activity - GPU metrics CSG activity transitions
+ *
+ * @GPU_METRICS_ACT_IDLE: transition to idle
+ * @GPU_METRICS_ACT_ACTIVE: transition to active
+ * @GPU_METRICS_ACT_RESET: transition to reset
+ */
+enum gpu_metrics_activity {
+	GPU_METRICS_ACT_IDLE,
+	GPU_METRICS_ACT_ACTIVE,
+	GPU_METRICS_ACT_RESET,
+};
+#endif
 /**
  * struct kbase_csf_csg_slot - Object containing members for tracking the state
  *                             of CSG slots.
@@ -945,6 +953,12 @@ struct kbase_csf_csg_slot {
 	atomic_t state;
 	unsigned long trigger_jiffies;
 	u8 priority;
+#if IS_ENABLED(CONFIG_MALI_TRACE_POWER_GPU_WORK_PERIOD)
+	/**
+	 * @prev_act: Previous GPU metrics CSG activity transition.
+	 */
+	enum gpu_metrics_activity prev_act;
+#endif
 };
 
 /**

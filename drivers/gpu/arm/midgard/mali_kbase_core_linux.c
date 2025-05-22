@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0 WITH Linux-syscall-note
 /*
  *
- * (C) COPYRIGHT 2010-2024 ARM Limited. All rights reserved.
+ * (C) COPYRIGHT 2010-2025 ARM Limited. All rights reserved.
  *
  * This program is free software and is provided to you under the terms of the
  * GNU General Public License version 2 as published by the Free Software
@@ -2451,11 +2451,23 @@ static int core_mask_parse(struct kbase_device *const kbdev, const char *const b
 			   struct kbase_core_mask *const mask)
 {
 	int items;
+	char *buf_tmp;
+	char *token;
 
-	items = sscanf(buf, "%llx %llx %llx", &mask->new_core_mask[0], &mask->new_core_mask[1],
-		       &mask->new_core_mask[2]);
+	buf_tmp = kstrdup(buf, GFP_KERNEL);
+	if (buf_tmp == NULL)
+		goto error;
+
+	for (items = 0; items < BASE_JM_MAX_NR_SLOTS; items++) {
+		token = strsep(&buf_tmp, " ");
+		if (token == NULL || kstrtoull(token, 16, &mask->new_core_mask[items]) < 0)
+			break;
+	}
+
+	kfree(buf_tmp);
 
 	if (items != 1 && items != BASE_JM_MAX_NR_SLOTS) {
+error:
 		dev_err(kbdev->dev, "Couldn't process core mask write operation.\n"
 				    "Use format <core_mask>\n"
 				    "or <core_mask_js0> <core_mask_js1> <core_mask_js2>\n");
@@ -2682,7 +2694,6 @@ static ssize_t js_timeouts_store(struct device *dev, struct device_attribute *at
 				 size_t count)
 {
 	struct kbase_device *kbdev;
-	int items;
 	long js_soft_stop_ms;
 	long js_soft_stop_ms_cl;
 	long js_hard_stop_ms_ss;
@@ -2691,23 +2702,56 @@ static ssize_t js_timeouts_store(struct device *dev, struct device_attribute *at
 	long js_reset_ms_ss;
 	long js_reset_ms_cl;
 	long js_reset_ms_dumping;
+	char *buf_tmp = NULL;
+	char *token;
+	unsigned long flags;
+	struct kbasep_js_device_data *js_data;
 
 	CSTD_UNUSED(attr);
 
 	kbdev = to_kbase_device(dev);
 	if (!kbdev)
 		return -ENODEV;
+	buf_tmp = kstrdup(buf, GFP_KERNEL);
+	if (buf_tmp == NULL)
+		goto error;
 
-	items = sscanf(buf, "%ld %ld %ld %ld %ld %ld %ld %ld", &js_soft_stop_ms,
-		       &js_soft_stop_ms_cl, &js_hard_stop_ms_ss, &js_hard_stop_ms_cl,
-		       &js_hard_stop_ms_dumping, &js_reset_ms_ss, &js_reset_ms_cl,
-		       &js_reset_ms_dumping);
+	token = strsep(&buf_tmp, " ");
+	if (token == NULL || kstrtol(token, 10, &js_soft_stop_ms) < 0)
+		goto error;
 
-	if (items == 8) {
-		struct kbasep_js_device_data *js_data = &kbdev->js_data;
-		unsigned long flags;
+	token = strsep(&buf_tmp, " ");
+	if (token == NULL || kstrtol(token, 10, &js_soft_stop_ms_cl) < 0)
+		goto error;
 
-		spin_lock_irqsave(&kbdev->hwaccess_lock, flags);
+	token = strsep(&buf_tmp, " ");
+	if (token == NULL || kstrtol(token, 10, &js_hard_stop_ms_ss) < 0)
+		goto error;
+
+	token = strsep(&buf_tmp, " ");
+	if (token == NULL || kstrtol(token, 10, &js_hard_stop_ms_cl) < 0)
+		goto error;
+
+	token = strsep(&buf_tmp, " ");
+	if (token == NULL || kstrtol(token, 10, &js_hard_stop_ms_dumping) < 0)
+		goto error;
+
+	token = strsep(&buf_tmp, " ");
+	if (token == NULL || kstrtol(token, 10, &js_reset_ms_ss) < 0)
+		goto error;
+
+	token = strsep(&buf_tmp, " ");
+	if (token == NULL || kstrtol(token, 10, &js_reset_ms_cl) < 0)
+		goto error;
+
+	token = strsep(&buf_tmp, " ");
+	if (token == NULL || kstrtol(token, 10, &js_reset_ms_dumping) < 0)
+		goto error;
+
+	kfree(buf_tmp);
+	js_data = &kbdev->js_data;
+
+	spin_lock_irqsave(&kbdev->hwaccess_lock, flags);
 
 #define UPDATE_TIMEOUT(ticks_name, ms_name, default)                                        \
 	do {                                                                                \
@@ -2717,27 +2761,24 @@ static ssize_t js_timeouts_store(struct device *dev, struct device_attribute *at
 			(unsigned long)js_data->ticks_name, ms_name);                       \
 	} while (0)
 
-		UPDATE_TIMEOUT(soft_stop_ticks, js_soft_stop_ms, DEFAULT_JS_SOFT_STOP_TICKS);
-		UPDATE_TIMEOUT(soft_stop_ticks_cl, js_soft_stop_ms_cl,
-			       DEFAULT_JS_SOFT_STOP_TICKS_CL);
-		UPDATE_TIMEOUT(hard_stop_ticks_ss, js_hard_stop_ms_ss,
-			       DEFAULT_JS_HARD_STOP_TICKS_SS);
-		UPDATE_TIMEOUT(hard_stop_ticks_cl, js_hard_stop_ms_cl,
-			       DEFAULT_JS_HARD_STOP_TICKS_CL);
-		UPDATE_TIMEOUT(hard_stop_ticks_dumping, js_hard_stop_ms_dumping,
-			       DEFAULT_JS_HARD_STOP_TICKS_DUMPING);
-		UPDATE_TIMEOUT(gpu_reset_ticks_ss, js_reset_ms_ss, DEFAULT_JS_RESET_TICKS_SS);
-		UPDATE_TIMEOUT(gpu_reset_ticks_cl, js_reset_ms_cl, DEFAULT_JS_RESET_TICKS_CL);
-		UPDATE_TIMEOUT(gpu_reset_ticks_dumping, js_reset_ms_dumping,
-			       DEFAULT_JS_RESET_TICKS_DUMPING);
+	UPDATE_TIMEOUT(soft_stop_ticks, js_soft_stop_ms, DEFAULT_JS_SOFT_STOP_TICKS);
+	UPDATE_TIMEOUT(soft_stop_ticks_cl, js_soft_stop_ms_cl, DEFAULT_JS_SOFT_STOP_TICKS_CL);
+	UPDATE_TIMEOUT(hard_stop_ticks_ss, js_hard_stop_ms_ss, DEFAULT_JS_HARD_STOP_TICKS_SS);
+	UPDATE_TIMEOUT(hard_stop_ticks_cl, js_hard_stop_ms_cl, DEFAULT_JS_HARD_STOP_TICKS_CL);
+	UPDATE_TIMEOUT(hard_stop_ticks_dumping, js_hard_stop_ms_dumping,
+		       DEFAULT_JS_HARD_STOP_TICKS_DUMPING);
+	UPDATE_TIMEOUT(gpu_reset_ticks_ss, js_reset_ms_ss, DEFAULT_JS_RESET_TICKS_SS);
+	UPDATE_TIMEOUT(gpu_reset_ticks_cl, js_reset_ms_cl, DEFAULT_JS_RESET_TICKS_CL);
+	UPDATE_TIMEOUT(gpu_reset_ticks_dumping, js_reset_ms_dumping,
+		       DEFAULT_JS_RESET_TICKS_DUMPING);
 
-		kbase_js_set_timeouts(kbdev);
+	kbase_js_set_timeouts(kbdev);
 
-		spin_unlock_irqrestore(&kbdev->hwaccess_lock, flags);
+	spin_unlock_irqrestore(&kbdev->hwaccess_lock, flags);
 
-		return (ssize_t)count;
-	}
-
+	return (ssize_t)count;
+error:
+	kfree(buf_tmp);
 	dev_err(kbdev->dev,
 		"Couldn't process js_timeouts write operation.\n"
 		"Use format <soft_stop_ms> <soft_stop_ms_cl> <hard_stop_ms_ss> <hard_stop_ms_cl> <hard_stop_ms_dumping> <reset_ms_ss> <reset_ms_cl> <reset_ms_dumping>\n"
@@ -3387,10 +3428,11 @@ static ssize_t pm_poweroff_store(struct device *dev, struct device_attribute *at
 {
 	struct kbase_device *kbdev;
 	struct kbasep_pm_tick_timer_state *stt;
-	int items;
 	u64 gpu_poweroff_time;
 	unsigned int poweroff_shader_ticks, poweroff_gpu_ticks;
 	unsigned long flags;
+	char *buf_tmp;
+	char *token;
 
 	CSTD_UNUSED(attr);
 
@@ -3398,15 +3440,22 @@ static ssize_t pm_poweroff_store(struct device *dev, struct device_attribute *at
 	if (!kbdev)
 		return -ENODEV;
 
-	items = sscanf(buf, "%llu %u %u", &gpu_poweroff_time, &poweroff_shader_ticks,
-		       &poweroff_gpu_ticks);
-	if (items != 3) {
-		dev_err(kbdev->dev,
-			"Couldn't process pm_poweroff write operation.\n"
-			"Use format <gpu_poweroff_time_ns> <poweroff_shader_ticks> <poweroff_gpu_ticks>\n");
-		return -EINVAL;
-	}
+	buf_tmp = kstrdup(buf, GFP_KERNEL);
+	if (buf_tmp == NULL)
+		goto error;
 
+	token = strsep(&buf_tmp, " ");
+	if (token == NULL || kstrtoull(token, 10, &gpu_poweroff_time) < 0)
+		goto error;
+
+	token = strsep(&buf_tmp, " ");
+	if (token == NULL || kstrtou32(token, 10, &poweroff_shader_ticks) < 0)
+		goto error;
+
+	token = strsep(&buf_tmp, " ");
+	if (token == NULL || kstrtou32(token, 10, &poweroff_gpu_ticks) < 0)
+		goto error;
+	kfree(buf_tmp);
 	spin_lock_irqsave(&kbdev->hwaccess_lock, flags);
 
 	stt = &kbdev->pm.backend.shader_tick_timer;
@@ -3420,6 +3469,12 @@ static ssize_t pm_poweroff_store(struct device *dev, struct device_attribute *at
 		dev_warn(kbdev->dev, "Separate GPU poweroff delay no longer supported.\n");
 
 	return (ssize_t)count;
+error:
+	kfree(buf_tmp);
+	dev_err(kbdev->dev,
+		"Couldn't process pm_poweroff write operation.\n"
+		"Use format <gpu_poweroff_time_ns> <poweroff_shader_ticks> <poweroff_gpu_ticks>\n");
+	return -EINVAL;
 }
 
 /**
