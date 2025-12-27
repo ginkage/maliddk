@@ -31,6 +31,7 @@
 #endif
 #include <linux/mm.h>
 #include <linux/memory_group_manager.h>
+#include <linux/acpi.h>
 
 #ifndef CSTD_UNUSED
 #define CSTD_UNUSED(x) ((void)(x))
@@ -310,10 +311,7 @@ static u64 example_mgm_update_gpu_pte(struct memory_group_manager_device *const 
 	if (WARN_ON(group_id >= MEMORY_GROUP_MANAGER_NR_GROUPS))
 		return pte;
 
-	if (pte_flags & BIT(MMA_VIOLATION)) {
-		pr_warn_once("MMA violation! Applying PBHA override workaround to PTE\n");
-		pte |= ((u64)pbha_id << PTE_PBHA_SHIFT) & PTE_PBHA_MASK;
-	}
+	pte |= ((u64)group_id << PTE_PBHA_SHIFT) & PTE_PBHA_MASK;
 
 	/* Address could be translated into a different bus address here */
 	pte |= ((u64)1 << PTE_RES_BIT_MULTI_AS_SHIFT);
@@ -473,6 +471,12 @@ static const struct of_device_id memory_group_manager_dt_ids[] = {
 };
 MODULE_DEVICE_TABLE(of, memory_group_manager_dt_ids);
 
+static const struct acpi_device_id memory_group_manager_acpi_ids[] = {
+	{ .id = "CIXHA013", .driver_data = 0 },
+	{ /* sentinel */ }
+};
+MODULE_DEVICE_TABLE(acpi, memory_group_manager_acpi_ids);
+
 static struct platform_driver
 	memory_group_manager_driver = { .probe = memory_group_manager_probe,
 					.remove = memory_group_manager_remove,
@@ -480,6 +484,7 @@ static struct platform_driver
 						.name = "physical-memory-group-manager",
 						.of_match_table =
 							of_match_ptr(memory_group_manager_dt_ids),
+						.acpi_match_table = ACPI_PTR(memory_group_manager_acpi_ids),
 						/*
 		 * Prevent the mgm_dev from being unbound and freed, as other's
 		 * may have pointers to it and would get confused, or crash, if

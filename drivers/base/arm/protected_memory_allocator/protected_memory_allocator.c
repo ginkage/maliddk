@@ -29,6 +29,7 @@
 #include <linux/mm.h>
 #include <linux/io.h>
 #include <linux/protected_memory_allocator.h>
+#include <linux/acpi.h>
 
 /* Size of a bitfield element in bytes */
 #define BITFIELD_ELEM_SIZE sizeof(u64)
@@ -421,47 +422,56 @@ static int protected_memory_allocator_probe(struct platform_device *pdev)
 	size_t rmem_size;
 	size_t alloc_bitmap_pages_arr_size;
 	struct resource *mem_res;
+
+	if (has_acpi_companion(&pdev->dev)) {
+		struct resource* res = platform_get_resource(pdev, IORESOURCE_MEM, 0);
+		rmem_base = res->start;
+		rmem_size = (res->end - res->start + 1) >> PAGE_SHIFT;
+	} else {
 #if (KERNEL_VERSION(4, 15, 0) <= LINUX_VERSION_CODE)
-	struct reserved_mem *rmem;
+		struct reserved_mem *rmem;
 #endif
 
-	np = pdev->dev.of_node;
+		np = pdev->dev.of_node;
 
-	if (!np) {
-		dev_err(&pdev->dev, "device node pointer not set\n");
-		return -ENODEV;
-	}
+		if (!np) {
+			dev_err(&pdev->dev, "device node pointer not set\n");
+			return -ENODEV;
+		}
 
-	/* Try to get reserved memory from IO resource memory */
-	mem_res = platform_get_resource(pdev, IORESOURCE_MEM, 0);
-	if (mem_res) {
-		rmem_base = mem_res->start;
-		rmem_size = resource_size(mem_res) >> PAGE_SHIFT;
-		goto skip_reserved_lookup;
-	}
+		/* Try to get reserved memory from IO resource memory */
+		mem_res = platform_get_resource(pdev, IORESOURCE_MEM, 0);
+		if (mem_res) {
+			rmem_base = mem_res->start;
+			rmem_size = resource_size(mem_res) >> PAGE_SHIFT;
+			of_node_put(np);
+			goto skip_reserved_lookup;
+		}
 
-	np = of_parse_phandle(np, "memory-region", 0);
-	if (!np) {
-		dev_err(&pdev->dev, "memory-region node not set\n");
-		return -ENODEV;
-	}
+		np = of_parse_phandle(np, "memory-region", 0);
+		if (!np) {
+			dev_err(&pdev->dev, "memory-region node not set\n");
+			return -ENODEV;
+		}
 
 #if (KERNEL_VERSION(4, 15, 0) <= LINUX_VERSION_CODE)
-	rmem = of_reserved_mem_lookup(np);
-	if (rmem) {
-		rmem_base = rmem->base;
-		rmem_size = rmem->size >> PAGE_SHIFT;
-	} else
+		rmem = of_reserved_mem_lookup(np);
+		if (rmem) {
+			rmem_base = rmem->base;
+			rmem_size = rmem->size >> PAGE_SHIFT;
+		} else
 #endif
-	{
+		{
+			of_node_put(np);
+			dev_err(&pdev->dev, "could not read reserved memory-region\n");
+			return -ENODEV;
+		}
+
 		of_node_put(np);
-		dev_err(&pdev->dev, "could not read reserved memory-region\n");
-		return -ENODEV;
 	}
 
 skip_reserved_lookup:
 
-	of_node_put(np);
 	epma_dev = devm_kzalloc(&pdev->dev, sizeof(*epma_dev), GFP_KERNEL);
 	if (!epma_dev)
 		return -ENOMEM;
@@ -548,6 +558,12 @@ static const struct of_device_id protected_memory_allocator_dt_ids[] = {
 };
 MODULE_DEVICE_TABLE(of, protected_memory_allocator_dt_ids);
 
+static const struct acpi_device_id protected_memory_allocator_acpi_ids[] = {
+	{ .id = "CIXHA012", .driver_data = 0 },
+	{ /* sentinel */ }
+};
+MODULE_DEVICE_TABLE(acpi, protected_memory_allocator_acpi_ids);
+
 static struct platform_driver
 	protected_memory_allocator_driver = { .probe = protected_memory_allocator_probe,
 					      .remove = protected_memory_allocator_remove,
@@ -555,6 +571,7 @@ static struct platform_driver
 						      .name = "simple_protected_memory_allocator",
 						      .of_match_table = of_match_ptr(
 							      protected_memory_allocator_dt_ids),
+						      .acpi_match_table = ACPI_PTR(protected_memory_allocator_acpi_ids),
 					      } };
 
 module_platform_driver(protected_memory_allocator_driver);

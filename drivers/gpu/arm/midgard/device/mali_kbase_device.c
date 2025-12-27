@@ -326,7 +326,7 @@ int kbase_device_misc_init(struct kbase_device *const kbdev)
 	if ((kbdev->gpu_props.gpu_id.arch_id >= GPU_ID_ARCH_MAKE(14, 8, 0)) && mma_wa_id != 0)
 		kbdev->mma_wa_id = mma_wa_id;
 
-	err = kbase_pbha_read_dtb(kbdev);
+	err = kbase_pbha_read(kbdev);
 	if (err)
 		goto term_as;
 

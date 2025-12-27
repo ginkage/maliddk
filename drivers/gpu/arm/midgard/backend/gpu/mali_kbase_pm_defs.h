@@ -223,6 +223,7 @@ struct kbasep_pm_metrics_state {
 	struct kbase_device *kbdev;
 
 	struct kbasep_pm_metrics values;
+	struct kbasep_pm_metrics values_diff;
 
 #ifdef CONFIG_MALI_MIDGARD_DVFS
 	bool initialized;

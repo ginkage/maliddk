@@ -27,6 +27,8 @@
 #include <linux/of.h>
 #include <linux/delay.h>
 #include <linux/kthread.h>
+#include <linux/thermal.h>
+#include <linux/acpi.h>
 
 #include "mali_kbase.h"
 #include "mali_kbase_defs.h"
@@ -314,7 +316,13 @@ static int kbase_simple_power_model_recalculate(struct kbase_ipa_model *model)
 		 * of mali platform driver is invoked.
 		 */
 		mutex_unlock(&model->kbdev->ipa.lock);
-		tz = thermal_zone_get_zone_by_name(tz_name);
+#if IS_ENABLED(CONFIG_THERMAL_ACPI)
+		if (has_acpi_companion(model->kbdev->dev))
+			tz = thermal_acpi_get_thermal_zone_by_name(to_acpi_device_node(model->kbdev->dev->fwnode), tz_name);
+		else
+#endif
+			tz = thermal_zone_get_zone_by_name(tz_name);
+
 		mutex_lock(&model->kbdev->ipa.lock);
 
 		if (IS_ERR_OR_NULL(tz)) {

@@ -136,7 +136,12 @@
  * This is dependent on support for of_property_read_u64_array() in the
  * kernel.
  */
-#define BASE_MAX_NR_CLOCKS_REGULATORS (4)
+#define BASE_MAX_NR_CLOCKS_REGULATORS (2)
+
+/* Maximum number of backup clock pairs that needs to be temporarily
+ * switched during the GPU DFS process.
+ */
+#define MAX_GPU_BACKUP_CLOCKS 2
 
 /* Forward declarations */
 struct kbase_context;
@@ -1084,10 +1089,27 @@ struct kbase_device {
 
 	struct list_head entry;
 	struct device *dev;
+	struct device *sky1_power_dev;
+	struct device *sky1_perf_dev;
+	struct reset_control *gpu_reset;
+#if IS_ENABLED(CONFIG_ARM_SCMI_PERF_DOMAIN)
+	struct notifier_block sky1_nb_call;
+#endif
 	struct miscdevice mdev;
 	u64 reg_start;
 	size_t reg_size;
 	void __iomem *reg;
+	void __iomem *clk_response_addr;
+	void __iomem *dynamic_power_addr;
+	struct hrtimer sky1_power_timer;
+	struct workqueue_struct *sky1_power_wq;
+	struct work_struct sky1_power_work;
+#if IS_ENABLED(CONFIG_ARCH_CIX)
+	u64 rcsu_reg_start;
+	size_t rcsu_reg_size;
+	void __iomem *rcsu_reg;
+	u64 harvesting_core_mask;
+#endif
 	struct {
 		void __iomem **regs;
 		u32 *flags;
@@ -1100,7 +1122,9 @@ struct kbase_device {
 	u32 nr_irqs;
 
 	struct clk *clocks[BASE_MAX_NR_CLOCKS_REGULATORS];
+	struct clk *backup_clocks[MAX_GPU_BACKUP_CLOCKS];
 	unsigned int nr_clocks;
+	unsigned int bk_clocks;
 #if IS_ENABLED(CONFIG_REGULATOR)
 	struct regulator *regulators[BASE_MAX_NR_CLOCKS_REGULATORS];
 	unsigned int nr_regulators;

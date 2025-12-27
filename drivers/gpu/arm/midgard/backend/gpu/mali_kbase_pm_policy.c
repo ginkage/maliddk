@@ -49,14 +49,13 @@ static const struct kbase_pm_policy *const all_policy_list[] = {
 void kbase_pm_policy_init(struct kbase_device *kbdev)
 {
 	const struct kbase_pm_policy *default_policy = all_policy_list[0];
-	struct device_node *np = kbdev->dev->of_node;
 	const char *power_policy_name;
 	unsigned long flags;
 	unsigned int i;
 
 	/* Read "power-policy" property and fallback to "power_policy" if not found */
-	if ((of_property_read_string(np, "power-policy", &power_policy_name) == 0) ||
-	    (of_property_read_string(np, "power_policy", &power_policy_name) == 0)) {
+	if ((device_property_read_string(kbdev->dev, "power-policy", &power_policy_name) == 0) ||
+	    (device_property_read_string(kbdev->dev, "power_policy", &power_policy_name) == 0)) {
 		for (i = 0; i < ARRAY_SIZE(all_policy_list); i++)
 			if (sysfs_streq(all_policy_list[i]->name, power_policy_name)) {
 				default_policy = all_policy_list[i];

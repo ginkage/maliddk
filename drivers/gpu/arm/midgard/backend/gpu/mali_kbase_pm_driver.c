@@ -3737,6 +3737,16 @@ void kbase_pm_clock_on(struct kbase_device *kbdev, bool is_resume)
 		ret = backend->callback_power_on(kbdev);
 	}
 
+#if MALI_USE_CSF && defined(KBASE_PM_RUNTIME)
+	/* GPU is now powered up. Invoke the GPU active callback as GPU idle
+	 * callback would have been invoked before the power down.
+	 */
+	if (backend->gpu_idled) {
+		backend->callback_power_runtime_gpu_active(kbdev);
+		backend->gpu_idled = false;
+	}
+#endif
+
 	spin_lock_irqsave(&kbdev->hwaccess_lock, flags);
 	kbase_io_clear_status(kbdev->io, KBASE_IO_STATUS_GPU_OFF);
 	spin_unlock_irqrestore(&kbdev->hwaccess_lock, flags);
@@ -3812,16 +3822,6 @@ void kbase_pm_clock_on(struct kbase_device *kbdev, bool is_resume)
 #endif
 	kbase_pm_update_state(kbdev);
 	spin_unlock_irqrestore(&kbdev->hwaccess_lock, flags);
-
-#if MALI_USE_CSF && defined(KBASE_PM_RUNTIME)
-	/* GPU is now powered up. Invoke the GPU active callback as GPU idle
-	 * callback would have been invoked before the power down.
-	 */
-	if (backend->gpu_idled) {
-		backend->callback_power_runtime_gpu_active(kbdev);
-		backend->gpu_idled = false;
-	}
-#endif
 }
 
 KBASE_EXPORT_TEST_API(kbase_pm_clock_on);
@@ -4434,6 +4434,13 @@ int kbase_pm_init_hw(struct kbase_device *kbdev, unsigned int flags)
 		err = kbdev->protected_ops->protected_mode_disable(kbdev->protected_dev);
 
 	spin_lock_irqsave(&kbdev->hwaccess_lock, irq_flags);
+
+	/**
+	 * These register values will be reset after the GPU performs
+	 * a soft reset and need to be set again.
+	 */
+	kbase_enable_ls_mem_counter(kbdev);
+
 #if MALI_USE_CSF
 	if (kbdev->protected_mode) {
 		unsigned long flags;

@@ -148,6 +148,10 @@ u64 kbase_pm_ca_get_core_mask(struct kbase_device *kbdev)
 	lockdep_assert_held(&kbdev->hwaccess_lock);
 
 #ifdef CONFIG_MALI_DEVFREQ
+#if IS_ENABLED(CONFIG_ARCH_CIX)
+	return kbdev->gpu_props.curr_config.shader_present & kbdev->pm.backend.ca_cores_enabled &
+		   debug_core_mask & kbdev->harvesting_core_mask;
+#else
 	/*
 	 * Although in the init we let the pm_backend->ca_cores_enabled to be
 	 * the max config (it uses the base_gpu_props), at this function we need
@@ -156,8 +160,14 @@ u64 kbase_pm_ca_get_core_mask(struct kbase_device *kbdev)
 	 */
 	return kbdev->gpu_props.curr_config.shader_present & kbdev->pm.backend.ca_cores_enabled &
 	       debug_core_mask;
+#endif /* CONFIG_ARCH_CIX */
+#else
+#if IS_ENABLED(CONFIG_ARCH_CIX)
+	return kbdev->gpu_props.curr_config.shader_present & debug_core_mask &
+		   kbdev->harvesting_core_mask;
 #else
 	return kbdev->gpu_props.curr_config.shader_present & debug_core_mask;
+#endif /*IS_ENABLED(CONFIG_ARCH_CIX)*/
 #endif
 }
 

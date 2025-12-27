@@ -26,6 +26,8 @@ ifeq ($(KDIR),)
     $(error Must specify KDIR to point to the kernel to target))
 endif
 
+CONFIG_MALI_CIX_POWER_MODEL ?= y
+
 #
 # Default configuration values
 #
@@ -183,7 +185,8 @@ ifeq ($(MALI_KCONFIG_EXT_PREFIX),)
         CONFIG_MALI_KUTF_MGM_INTEGRATION_TEST \
         CONFIG_MALI_XEN \
         CONFIG_MALI_CORESIGHT \
-        CONFIG_MALI_TRACE_POWER_GPU_WORK_PERIOD
+        CONFIG_MALI_TRACE_POWER_GPU_WORK_PERIOD \
+        CONFIG_MALI_CIX_POWER_MODEL
 
 
 

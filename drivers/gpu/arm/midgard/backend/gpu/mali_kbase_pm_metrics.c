@@ -237,8 +237,11 @@ static void kbase_pm_get_dvfs_utilisation_calc(struct kbase_device *kbdev)
 			 * plus a small offset for sampling errors.
 			 */
 			u64 const MARGIN_NS =
+#if !IS_ENABLED(CONFIG_MALI_CIX_POWER_MODEL)
 				IPA_CONTROL_TIMER_DEFAULT_VALUE_MS * NSEC_PER_MSEC * 3 / 2;
-
+#else
+				IPA_CONTROL_TIMER_DEFAULT_VALUE_MS * 2 *  NSEC_PER_MSEC * 3 / 2;
+#endif
 			if (gpu_active_counter > (diff_ns + MARGIN_NS)) {
 				dev_info(
 					kbdev->dev,
@@ -335,9 +338,12 @@ void kbase_pm_get_dvfs_metrics(struct kbase_device *kbdev, struct kbasep_pm_metr
 	memset(diff, 0, sizeof(*diff));
 	diff->time_busy = cur->time_busy - last->time_busy;
 	diff->time_idle = cur->time_idle - last->time_idle;
+	kbdev->pm.backend.metrics.values_diff.time_busy = diff->time_busy;
+	kbdev->pm.backend.metrics.values_diff.time_idle = diff->time_idle;
 
 #if MALI_USE_CSF
 	diff->time_in_protm = cur->time_in_protm - last->time_in_protm;
+	kbdev->pm.backend.metrics.values_diff.time_in_protm = diff->time_in_protm;
 #else
 	diff->busy_cl[0] = cur->busy_cl[0] - last->busy_cl[0];
 	diff->busy_cl[1] = cur->busy_cl[1] - last->busy_cl[1];

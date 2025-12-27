@@ -7361,7 +7361,8 @@ static int scheduler_wait_mcu_active(struct kbase_device *kbdev, bool killable_w
 		err = kbase_pm_wait_for_desired_state(kbdev);
 	if (!err) {
 		spin_lock_irqsave(&kbdev->hwaccess_lock, flags);
-		WARN_ON(kbdev->pm.backend.mcu_state != KBASE_MCU_ON);
+		WARN_ON(!(kbdev->pm.backend.mcu_state == KBASE_MCU_ON ||
+				kbdev->pm.backend.mcu_state == KBASE_MCU_ON_CORE_ATTR_UPDATE_PEND));
 		spin_unlock_irqrestore(&kbdev->hwaccess_lock, flags);
 	}
 

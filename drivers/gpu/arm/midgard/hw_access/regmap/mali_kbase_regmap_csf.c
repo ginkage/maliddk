@@ -1131,6 +1131,16 @@ static void kbase_regmap_v12_init(struct kbase_device *kbdev)
 		KBASE_REGMAP_WIDTH_32_BIT | KBASE_REGMAP_PERM_READ | KBASE_REGMAP_PERM_WRITE;
 	kbdev->regmap.flags[GPU_CONTROL__AMBA_FEATURES] = KBASE_REGMAP_WIDTH_32_BIT |
 							  KBASE_REGMAP_PERM_READ;
+	kbdev->regmap.flags[GPU_RESERVED__CONFIG_INIT] =
+		KBASE_REGMAP_WIDTH_32_BIT | KBASE_REGMAP_PERM_READ | KBASE_REGMAP_PERM_WRITE;
+	kbdev->regmap.flags[GPU_RESERVED__CSHW] =
+		KBASE_REGMAP_WIDTH_32_BIT | KBASE_REGMAP_PERM_READ | KBASE_REGMAP_PERM_WRITE;
+	kbdev->regmap.flags[GPU_RESERVED__MEMSYS] =
+		KBASE_REGMAP_WIDTH_32_BIT | KBASE_REGMAP_PERM_READ | KBASE_REGMAP_PERM_WRITE;
+	kbdev->regmap.flags[GPU_RESERVED__SHADER] =
+		KBASE_REGMAP_WIDTH_32_BIT | KBASE_REGMAP_PERM_READ | KBASE_REGMAP_PERM_WRITE;
+	kbdev->regmap.flags[GPU_RESERVED__TILE] =
+		KBASE_REGMAP_WIDTH_32_BIT | KBASE_REGMAP_PERM_READ | KBASE_REGMAP_PERM_WRITE;
 	kbdev->regmap.flags[GPU_CONTROL__COHERENCY_ENABLE] = 0;
 
 	kbdev->regmap.regs[GPU_CONTROL__AMBA_ENABLE] = kbdev->reg + 0x304;
@@ -1139,6 +1149,11 @@ static void kbase_regmap_v12_init(struct kbase_device *kbdev)
 	kbdev->regmap.regs[GPU_CONTROL__MCU_FEATURES] = kbdev->reg + 0x708;
 	kbdev->regmap.regs[GPU_CONTROL__SHADER_PWRFEATURES] = kbdev->reg + 0x188;
 	kbdev->regmap.regs[GPU_CONTROL__AMBA_FEATURES] = kbdev->reg + 0x300;
+	kbdev->regmap.regs[GPU_RESERVED__CONFIG_INIT] = kbdev->reg + 0x3068;
+	kbdev->regmap.regs[GPU_RESERVED__CSHW] = kbdev->reg + 0x306C;
+	kbdev->regmap.regs[GPU_RESERVED__MEMSYS] = kbdev->reg + 0x3070;
+	kbdev->regmap.regs[GPU_RESERVED__SHADER] = kbdev->reg + 0x3074;
+	kbdev->regmap.regs[GPU_RESERVED__TILE] = kbdev->reg + 0x307C;
 	kbdev->regmap.regs[GPU_CONTROL__COHERENCY_ENABLE] = NULL;
 }
 

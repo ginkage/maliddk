@@ -46,6 +46,8 @@
 #include <mali_kbase_trace_gpu_mem.h>
 #include <linux/version_compat_defs.h>
 #include <mali_kbase_mem_flags.h>
+#include <linux/device/bus.h>
+#include <linux/acpi.h>
 
 /* Static key used to determine if large pages are enabled or not */
 static DEFINE_STATIC_KEY_FALSE(large_pages_static_key);
@@ -195,6 +197,23 @@ static void kbasep_mem_page_size_init(struct kbase_device *kbdev)
 		large_page_conf = LARGE_PAGE_OFF;
 }
 
+/*
+ * acpi_find_device_by_node - Find the platform_device associated with a node
+ * @np: Pointer to acpi_device.fwnode
+ *
+ * Takes a reference to the embedded struct device which needs to be dropped
+ * after use.
+ *
+ * Return: platform_device pointer, or NULL if not found
+ */
+static inline struct platform_device *acpi_find_device_by_node(struct fwnode_handle *np)
+{
+	struct device *dev;
+
+	dev = bus_find_device_by_fwnode(&platform_bus_type, np);
+	return dev ? to_platform_device(dev) : NULL;
+}
+
 inline bool kbase_is_large_pages_enabled(void)
 {
 	return static_branch_unlikely(&large_pages_static_key);
@@ -205,9 +224,9 @@ int kbase_mem_init(struct kbase_device *kbdev)
 {
 	int err = 0;
 	char va_region_slab_name[VA_REGION_SLAB_NAME_SIZE];
-#if IS_ENABLED(CONFIG_OF)
-	struct device_node *mgm_node = NULL;
-#endif
+	struct platform_device * pdev;
+	struct fwnode_handle *mgm_node = NULL;
+	struct fwnode_handle *fwnode = kbdev->dev->fwnode;
 
 	KBASE_DEBUG_ASSERT(kbdev);
 	/* Check if user and kernel-only flags do not overlap */
@@ -256,15 +275,18 @@ int kbase_mem_init(struct kbase_device *kbdev)
 
 	kbdev->mgm_dev = &kbase_native_mgm_dev;
 
-#if IS_ENABLED(CONFIG_OF)
 	/* Check to see whether or not a platform-specific memory group manager
 	 * is configured and available.
 	 */
-	mgm_node = of_parse_phandle(kbdev->dev->of_node, "physical-memory-group-manager", 0);
-	if (!mgm_node) {
+	mgm_node = fwnode_find_reference(fwnode, "physical-memory-group-manager", 0);
+	if (IS_ERR(mgm_node)) {
 		dev_info(kbdev->dev, "No memory group manager is configured\n");
 	} else {
-		struct platform_device *const pdev = of_find_device_by_node(mgm_node);
+		if (has_acpi_companion(kbdev->dev)) {
+			pdev = acpi_find_device_by_node(mgm_node);
+		} else {
+			pdev = of_find_device_by_node(to_of_node(mgm_node));
+		}
 
 		if (!pdev) {
 			dev_err(kbdev->dev, "The configured memory group manager was not found\n");
@@ -281,9 +303,8 @@ int kbase_mem_init(struct kbase_device *kbdev)
 				dev_info(kbdev->dev, "Memory group manager successfully loaded\n");
 			}
 		}
-		of_node_put(mgm_node);
+		fwnode_handle_put(mgm_node);
 	}
-#endif
 
 	if (likely(!err)) {
 		struct kbase_mem_pool_group_config mem_pool_defaults;
