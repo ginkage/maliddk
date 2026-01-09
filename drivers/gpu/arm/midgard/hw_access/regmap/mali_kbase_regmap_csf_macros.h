@@ -24,6 +24,12 @@
 
 #define ENUM_OFFSET(_index, _base, _next) (_base + _index * (_next - _base))
 
+/**
+ * Used to access the GPU reserved register with offset address 0x3000-0x3FFC
+ * TODO: Needs to confirm with Arm why it is necessary to set reserved
+ * registers to make LS_MEM_* related counters work.
+ */
+#define GPU_RESERVED_ENUM(regname) GPU_RESERVED__##regname
 
 #define GPU_CONTROL_ENUM(regname) GPU_CONTROL__##regname
 #define GPU_TEXTURE_FEATURES_ENUM(n) GPU_CONTROL_ENUM(TEXTURE_FEATURES_##n)

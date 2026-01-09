@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0 WITH Linux-syscall-note
 /*
  *
- * (C) COPYRIGHT 2010-2024 ARM Limited. All rights reserved.
+ * (C) COPYRIGHT 2010-2025 ARM Limited. All rights reserved.
  *
  * This program is free software and is provided to you under the terms of the
  * GNU General Public License version 2 as published by the Free Software
@@ -46,6 +46,8 @@
 #include <mali_kbase_trace_gpu_mem.h>
 #include <linux/version_compat_defs.h>
 #include <mali_kbase_mem_flags.h>
+#include <linux/device/bus.h>
+#include <linux/acpi.h>
 
 /* Static key used to determine if large pages are enabled or not */
 static DEFINE_STATIC_KEY_FALSE(large_pages_static_key);
@@ -195,6 +197,23 @@ static void kbasep_mem_page_size_init(struct kbase_device *kbdev)
 		large_page_conf = LARGE_PAGE_OFF;
 }
 
+/*
+ * acpi_find_device_by_node - Find the platform_device associated with a node
+ * @np: Pointer to acpi_device.fwnode
+ *
+ * Takes a reference to the embedded struct device which needs to be dropped
+ * after use.
+ *
+ * Return: platform_device pointer, or NULL if not found
+ */
+static inline struct platform_device *acpi_find_device_by_node(struct fwnode_handle *np)
+{
+	struct device *dev;
+
+	dev = bus_find_device_by_fwnode(&platform_bus_type, np);
+	return dev ? to_platform_device(dev) : NULL;
+}
+
 inline bool kbase_is_large_pages_enabled(void)
 {
 	return static_branch_unlikely(&large_pages_static_key);
@@ -205,9 +224,9 @@ int kbase_mem_init(struct kbase_device *kbdev)
 {
 	int err = 0;
 	char va_region_slab_name[VA_REGION_SLAB_NAME_SIZE];
-#if IS_ENABLED(CONFIG_OF)
-	struct device_node *mgm_node = NULL;
-#endif
+	struct platform_device * pdev;
+	struct fwnode_handle *mgm_node = NULL;
+	struct fwnode_handle *fwnode = kbdev->dev->fwnode;
 
 	KBASE_DEBUG_ASSERT(kbdev);
 	/* Check if user and kernel-only flags do not overlap */
@@ -253,15 +272,18 @@ int kbase_mem_init(struct kbase_device *kbdev)
 
 	kbdev->mgm_dev = &kbase_native_mgm_dev;
 
-#if IS_ENABLED(CONFIG_OF)
 	/* Check to see whether or not a platform-specific memory group manager
 	 * is configured and available.
 	 */
-	mgm_node = of_parse_phandle(kbdev->dev->of_node, "physical-memory-group-manager", 0);
-	if (!mgm_node) {
+	mgm_node = fwnode_find_reference(fwnode, "physical-memory-group-manager", 0);
+	if (IS_ERR(mgm_node)) {
 		dev_info(kbdev->dev, "No memory group manager is configured\n");
 	} else {
-		struct platform_device *const pdev = of_find_device_by_node(mgm_node);
+		if (has_acpi_companion(kbdev->dev)) {
+			pdev = acpi_find_device_by_node(mgm_node);
+		} else {
+			pdev = of_find_device_by_node(to_of_node(mgm_node));
+		}
 
 		if (!pdev) {
 			dev_err(kbdev->dev, "The configured memory group manager was not found\n");
@@ -278,11 +300,10 @@ int kbase_mem_init(struct kbase_device *kbdev)
 				dev_info(kbdev->dev, "Memory group manager successfully loaded\n");
 			}
 		}
-		of_node_put(mgm_node);
+		fwnode_handle_put(mgm_node);
 		if (unlikely(err))
 			goto init_fail;
 	}
-#endif
 
 	err = kbase_mem_pool_init_no_reclaim(&kbdev->pgd_mem_pool, BASE_PGD_MEM_POOL_MAX_SIZE_KBDEV,
 					     KBASE_MEM_POOL_SMALL_PAGE_TABLE_ORDER, 0, kbdev);
@@ -1026,6 +1047,8 @@ int kbase_mem_free_region(struct kbase_context *kctx, struct kbase_va_region *re
 			atomic64_dec(&kctx->num_fixable_allocs);
 	}
 
+	KBASE_TLSTREAM_REGION_FREE(kctx->kbdev, kctx->id, reg->start_pfn << PAGE_SHIFT,
+				   reg->nr_pages * PAGE_SIZE, kbase_reg_current_backed_size(reg));
 	/* This will also free the physical pages */
 	kbase_free_alloced_region(reg);
 
@@ -1352,6 +1375,7 @@ int kbase_alloc_phy_pages_helper(struct kbase_mem_phy_alloc *alloc, size_t nr_pa
 				INIT_LIST_HEAD(&sa->link);
 				bitmap_zero(sa->sub_pages, NUM_PAGES_IN_2MB_LARGE_PAGE);
 				sa->page = np;
+				sa->group_id = alloc->group_id;
 
 				for (i = 0; i < nr_left; i++)
 					*tp++ = as_tagged_tag(page_to_phys(np + i), FROM_PARTIAL);
@@ -1393,6 +1417,7 @@ no_new_partial:
 
 	KBASE_TLSTREAM_AUX_PAGESALLOC(kbdev, kctx->id, (u64)new_page_count);
 
+	KBASE_TLSTREAM_PHY_PAGES_ALLOC(kbdev, kctx->id, (u64)alloc->nents, (u64)new_page_count);
 done:
 	return 0;
 
@@ -1439,6 +1464,7 @@ static size_t free_partial_locked(struct kbase_context *kctx, struct kbase_mem_p
 	struct page *p, *head_page;
 	struct kbase_sub_alloc *sa;
 	size_t nr_pages_to_account = 0;
+	struct kbase_mem_pool *temp_pool;
 
 	lockdep_assert_held(&pool->pool_lock);
 	lockdep_assert_held(&kctx->mem_partials_lock);
@@ -1453,7 +1479,17 @@ static size_t free_partial_locked(struct kbase_context *kctx, struct kbase_mem_p
 	}
 	if (bitmap_empty(sa->sub_pages, NUM_PAGES_IN_2MB_LARGE_PAGE)) {
 		list_del(&sa->link);
-		kbase_mem_pool_free_locked(pool, head_page, false);
+
+		/* If group_id differ, use the temp pool from sa->group_id */
+		if (pool->group_id != sa->group_id) {
+			temp_pool = &kctx->mem_pools.large[sa->group_id];
+			kbase_mem_pool_lock(temp_pool);
+			kbase_mem_pool_free_locked(temp_pool, head_page, false);
+			kbase_mem_pool_unlock(temp_pool);
+		} else {
+			kbase_mem_pool_free_locked(pool, head_page, false);
+		}
+
 		kfree(sa);
 		nr_pages_to_account = NUM_PAGES_IN_2MB_LARGE_PAGE;
 	} else if (bitmap_weight(sa->sub_pages, NUM_PAGES_IN_2MB_LARGE_PAGE) ==
@@ -1577,6 +1613,7 @@ struct tagged_addr *kbase_alloc_phy_pages_helper_locked(struct kbase_mem_phy_all
 				INIT_LIST_HEAD(&sa->link);
 				bitmap_zero(sa->sub_pages, NUM_PAGES_IN_2MB_LARGE_PAGE);
 				sa->page = np;
+				sa->group_id = pool->group_id;
 
 				for (i = 0; i < nr_left; i++)
 					*tp++ = as_tagged_tag(page_to_phys(np + i), FROM_PARTIAL);
@@ -1666,8 +1703,7 @@ invalid_request:
 	return NULL;
 }
 
-static size_t free_partial(struct kbase_context *kctx, int group_id, struct tagged_addr tp,
-			   bool syncback)
+static size_t free_partial(struct kbase_context *kctx, struct tagged_addr tp, bool syncback)
 {
 	struct page *p, *head_page;
 	struct kbase_sub_alloc *sa;
@@ -1684,7 +1720,7 @@ static size_t free_partial(struct kbase_context *kctx, int group_id, struct tagg
 	clear_bit(p - head_page, sa->sub_pages);
 	if (bitmap_empty(sa->sub_pages, NUM_PAGES_IN_2MB_LARGE_PAGE)) {
 		list_del(&sa->link);
-		kbase_mem_pool_free(&kctx->mem_pools.large[group_id], head_page, false);
+		kbase_mem_pool_free(&kctx->mem_pools.large[sa->group_id], head_page, false);
 		kfree(sa);
 		nr_pages_to_account = NUM_PAGES_IN_2MB_LARGE_PAGE;
 	} else if (bitmap_weight(sa->sub_pages, NUM_PAGES_IN_2MB_LARGE_PAGE) ==
@@ -1747,8 +1783,7 @@ int kbase_free_phy_pages_helper(struct kbase_mem_phy_alloc *alloc, size_t nr_pag
 			freed += NUM_PAGES_IN_2MB_LARGE_PAGE;
 			nr_pages_to_account += NUM_PAGES_IN_2MB_LARGE_PAGE;
 		} else if (is_partial(*start_free)) {
-			nr_pages_to_account +=
-				free_partial(kctx, alloc->group_id, *start_free, syncback);
+			nr_pages_to_account += free_partial(kctx, *start_free, syncback);
 			nr_pages_to_free--;
 			start_free++;
 			freed++;
@@ -1778,6 +1813,8 @@ int kbase_free_phy_pages_helper(struct kbase_mem_phy_alloc *alloc, size_t nr_pag
 		 */
 		new_page_count = mem_account_dec(kctx, nr_pages_to_account);
 		KBASE_TLSTREAM_AUX_PAGESALLOC(kbdev, kctx->id, (u64)new_page_count);
+		KBASE_TLSTREAM_PHY_PAGES_FREE(kbdev, kctx->id, (u64)alloc->nents,
+					      (u64)new_page_count);
 	} else if (freed != nr_pages_to_account) {
 		/* If the allocation was reclaimed then alloc->nents pages
 		 * have already been accounted for.
@@ -1791,6 +1828,8 @@ int kbase_free_phy_pages_helper(struct kbase_mem_phy_alloc *alloc, size_t nr_pag
 		else
 			new_page_count = mem_account_dec(kctx, nr_pages_to_account - freed);
 		KBASE_TLSTREAM_AUX_PAGESALLOC(kbdev, kctx->id, (u64)new_page_count);
+		KBASE_TLSTREAM_PHY_PAGES_FREE(kbdev, kctx->id, (u64)alloc->nents,
+					      (u64)new_page_count);
 	}
 
 	return 0;
@@ -1946,6 +1985,12 @@ void kbase_mem_kref_free(struct kref *kref)
 #endif
 			kbase_remove_dma_buf_usage(alloc->imported.umm.kctx, alloc);
 		}
+		/* Check if delegation of free is required. On true, return directly. The
+		 * alloc will be freed by the deferral-control later when the deferral end
+		 * condition is satisfied.
+		 */
+		if (kbase_csf_scheduler_delegate_imported_buf_alloc_free(alloc))
+			return;
 		dma_buf_detach(alloc->imported.umm.dma_buf, alloc->imported.umm.dma_attachment);
 		dma_buf_put(alloc->imported.umm.dma_buf);
 		break;
@@ -1954,6 +1999,13 @@ void kbase_mem_kref_free(struct kref *kref)
 		case KBASE_USER_BUF_STATE_PINNED:
 		case KBASE_USER_BUF_STATE_DMA_MAPPED:
 		case KBASE_USER_BUF_STATE_GPU_MAPPED: {
+			/* Check if delegation of free is required. On true, return directly. The
+			 * alloc will be freed by the deferral-control later when the deferral end
+			 * condition is satisfied.
+			 */
+			if (kbase_csf_scheduler_delegate_imported_buf_alloc_free(alloc))
+				return;
+
 			/* It's too late to undo all of the operations that might have been
 			 * done on an imported USER_BUFFER handle, as references have been
 			 * lost already.
@@ -2025,7 +2077,6 @@ int kbase_alloc_phy_pages(struct kbase_va_region *reg, size_t vsize, size_t size
 			goto out_rollback;
 		reg->gpu_alloc->reg = reg;
 	}
-
 	return 0;
 
 out_rollback:
@@ -3263,6 +3314,8 @@ struct kbase_va_region *kbase_jit_allocate(struct kbase_context *kctx,
 	}
 
 	trace_mali_jit_alloc(reg, info->id);
+	KBASE_TLSTREAM_JIT_ALLOC(kctx->kbdev, kctx->id, reg->start_pfn << PAGE_SHIFT,
+				 info->va_pages, info->commit_pages);
 
 	kctx->jit_current_allocations++;
 	kctx->jit_current_allocations_per_bin[info->bin_id]++;
@@ -3325,6 +3378,8 @@ void kbase_jit_free(struct kbase_context *kctx, struct kbase_va_region *reg)
 	kctx->jit_current_allocations_per_bin[reg->jit_bin_id]--;
 
 	trace_jit_stats(kctx, reg->jit_bin_id, UINT_MAX);
+	KBASE_TLSTREAM_JIT_FREE(kctx->kbdev, kctx->id, reg->start_pfn << PAGE_SHIFT, reg->nr_pages,
+				reg->nr_pages);
 
 	kbase_gpu_vm_lock_with_pmode_sync(kctx);
 	if (unlikely(atomic_read(&reg->cpu_alloc->kernel_mappings))) {

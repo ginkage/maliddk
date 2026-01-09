@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0 WITH Linux-syscall-note
 /*
  *
- * (C) COPYRIGHT 2010-2024 ARM Limited. All rights reserved.
+ * (C) COPYRIGHT 2010-2025 ARM Limited. All rights reserved.
  *
  * This program is free software and is provided to you under the terms of the
  * GNU General Public License version 2 as published by the Free Software
@@ -109,6 +109,8 @@
 #include <context/mali_kbase_context.h>
 
 #include <mali_kbase_caps.h>
+
+#include <linux/acpi.h>
 
 #define KERNEL_SIDE_DDK_VERSION_STRING "K:" MALI_RELEASE_NAME "(GPL)"
 
@@ -437,17 +439,21 @@ static int get_irqs(struct kbase_device *kbdev, struct platform_device *pdev)
 		struct irq_data *irqdata;
 		int irq;
 
-		/* We recommend using Upper case for the irq names in dts, but if
-		 * there are devices in the world using Lower case then we should
-		 * avoid breaking support for them. So try using names in Upper case
-		 * first then try using Lower case names. If both attempts fail then
-		 * we assume there is no IRQ resource specified for the GPU.
-		 */
-		irq = platform_get_irq_byname(pdev, irq_names_caps[i]);
-		if (irq < 0) {
-			static const char *const irq_names[] = { "job", "mmu", "gpu" };
+		if (has_acpi_companion(kbdev->dev)) {
+			irq = platform_get_irq(pdev, i);
+		} else {
+			/* We recommend using Upper case for the irq names in dts, but if
+			 * there are devices in the world using Lower case then we should
+			 * avoid breaking support for them. So try using names in Upper case
+			 * first then try using Lower case names. If both attempts fail then
+			 * we assume there is no IRQ resource specified for the GPU.
+			 */
+			irq = platform_get_irq_byname(pdev, irq_names_caps[i]);
+			if (irq < 0) {
+				static const char *const irq_names[] = { "job", "mmu", "gpu" };
 
-			irq = platform_get_irq_byname(pdev, irq_names[i]);
+				irq = platform_get_irq_byname(pdev, irq_names[i]);
+			}
 		}
 
 		if (irq < 0)
@@ -821,7 +827,7 @@ static int kbase_api_mem_alloc_ex(struct kbase_context *kctx,
 {
 	struct kbase_va_region *reg;
 	base_mem_alloc_flags flags = alloc_ex->in.flags;
-	u64 gpu_va;
+	u64 gpu_va = 0;
 
 	/* Calls to this function are inherently asynchronous, with respect to
 	 * MMU operations.
@@ -970,13 +976,6 @@ static int kbase_api_get_cpu_gpu_timeinfo(struct kbase_context *kctx,
 
 	return 0;
 }
-
-#if IS_ENABLED(CONFIG_MALI_NO_MALI)
-static int kbase_api_hwcnt_set(struct kbase_context *kctx, struct kbase_ioctl_hwcnt_values *values)
-{
-	return gpu_model_set_dummy_prfcnt_user_sample(u64_to_user_ptr(values->data), values->size);
-}
-#endif /* CONFIG_MALI_NO_MALI */
 
 static int kbase_api_disjoint_query(struct kbase_context *kctx,
 				    struct kbase_ioctl_disjoint_query *query)
@@ -1221,7 +1220,7 @@ static int kbase_api_sticky_resource_map(struct kbase_context *kctx,
 	int ret;
 	u64 i;
 	u64 gpu_addr[BASE_EXT_RES_COUNT_MAX];
-	size_t copy_size;
+	size_t copy_size = 0;
 
 	if (!map->count || map->count > BASE_EXT_RES_COUNT_MAX)
 		return -EOVERFLOW;
@@ -1264,7 +1263,7 @@ static int kbase_api_sticky_resource_unmap(struct kbase_context *kctx,
 	int ret;
 	u64 i;
 	u64 gpu_addr[BASE_EXT_RES_COUNT_MAX];
-	size_t copy_size;
+	size_t copy_size = 0;
 
 	if (!unmap->count || unmap->count > BASE_EXT_RES_COUNT_MAX)
 		return -EOVERFLOW;
@@ -1794,12 +1793,6 @@ static long kbase_ioctl(struct file *filp, unsigned int cmd, unsigned long arg)
 					 kbase_api_get_cpu_gpu_timeinfo,
 					 union kbase_ioctl_get_cpu_gpu_timeinfo, kctx);
 		break;
-#if IS_ENABLED(CONFIG_MALI_NO_MALI)
-	case KBASE_IOCTL_HWCNT_SET:
-		KBASE_HANDLE_IOCTL_IN(KBASE_IOCTL_HWCNT_SET, kbase_api_hwcnt_set,
-				      struct kbase_ioctl_hwcnt_values, kctx);
-		break;
-#endif /* CONFIG_MALI_NO_MALI */
 	case KBASE_IOCTL_CS_EVENT_SIGNAL:
 		KBASE_HANDLE_IOCTL(KBASE_IOCTL_CS_EVENT_SIGNAL, kbasep_cs_event_signal, kctx);
 		break;
@@ -2158,6 +2151,12 @@ static ssize_t power_policy_store(struct device *dev, struct device_attribute *a
 		return -EINVAL;
 	}
 
+	/* Ensure CSF scheduler to be initialized and ready for changing power policy
+	 * in case user space hasn't yet created a base context.
+	 */
+	if (unlikely(kbase_device_firmware_init_once(kbdev)))
+		return -ENODEV;
+
 	kbase_pm_set_policy(kbdev, new_policy);
 
 	return (ssize_t)count;
@@ -2188,8 +2187,9 @@ static ssize_t core_mask_show(struct device *dev, struct device_attribute *attr,
 	struct kbase_device *kbdev;
 	unsigned long flags;
 	u64 debug_mask;
-	u64 ca_mask;
+	u64 desired_mask;
 	ssize_t ret = 0;
+	struct kbase_pm_core_masks all_core_masks;
 
 	CSTD_UNUSED(attr);
 
@@ -2200,18 +2200,14 @@ static ssize_t core_mask_show(struct device *dev, struct device_attribute *attr,
 
 	spin_lock_irqsave(&kbdev->hwaccess_lock, flags);
 
-	if (kbase_hw_has_feature(kbdev, KBASE_HW_FEATURE_GOV_CORE_MASK_SUPPORT)) {
-		ca_mask = kbase_pm_ca_get_gov_core_mask(kbdev);
-		debug_mask = kbase_pm_ca_get_sysfs_gov_core_mask(kbdev);
-	} else {
-		ca_mask = kbase_pm_ca_get_core_mask(kbdev);
-		debug_mask = kbase_pm_ca_get_debug_core_mask(kbdev);
-	}
+	all_core_masks = kbase_pm_ca_get_core_masks(kbdev);
+	debug_mask = all_core_masks.pm_core_mask_debug;
+	desired_mask = all_core_masks.pm_core_mask_desired;
 
 	ret += scnprintf(buf + ret, (size_t)(PAGE_SIZE - ret), "Current debug core mask : 0x%llX\n",
 			 debug_mask);
 	ret += scnprintf(buf + ret, (size_t)(PAGE_SIZE - ret),
-			 "Current desired core mask : 0x%llX\n", ca_mask);
+			 "Current desired core mask : 0x%llX\n", desired_mask);
 	if (!kbase_hw_has_feature(kbdev, KBASE_HW_FEATURE_GOV_CORE_MASK_SUPPORT))
 		ret += scnprintf(buf + ret, (size_t)(PAGE_SIZE - ret),
 				 "Current in use core mask : 0x%llX\n",
@@ -2243,44 +2239,43 @@ static int core_mask_set(struct kbase_device *kbdev, struct kbase_core_mask *con
 {
 	u64 new_core_mask = new_mask->new_core_mask;
 	u64 shader_present;
-	u64 ca_mask;
+	u64 devfreq_mask;
 	u64 debug_mask;
 	unsigned long flags;
 	int ret = 0;
+	struct kbase_pm_core_masks all_core_masks;
 
 	kbase_csf_scheduler_lock(kbdev);
 	kbase_pm_lock(kbdev);
 	spin_lock_irqsave(&kbdev->hwaccess_lock, flags);
 
-	if (kbase_hw_has_feature(kbdev, KBASE_HW_FEATURE_GOV_CORE_MASK_SUPPORT)) {
-		ca_mask = kbdev->pm.backend.ca_gov_cores_enabled;
-		debug_mask = kbase_pm_ca_get_sysfs_gov_core_mask(kbdev);
-	} else {
-		ca_mask = kbdev->pm.backend.ca_cores_enabled;
-		debug_mask = kbase_pm_ca_get_debug_core_mask(kbdev);
-	}
+	all_core_masks = kbase_pm_ca_get_core_masks(kbdev);
+	debug_mask = all_core_masks.pm_core_mask_debug;
+	devfreq_mask = all_core_masks.pm_core_mask_devfreq;
 
 	shader_present = kbdev->gpu_props.shader_present;
 
-	if ((new_core_mask & shader_present) != new_core_mask) {
+	/* Sanity checks on the new core-mask */
+	if (kbase_hw_has_feature(kbdev, KBASE_HW_FEATURE_GOV_CORE_MASK_SUPPORT) &&
+	    (new_core_mask == 0))
+		/* Skip sanity checks when the value is 0x0 on GOV-CORE_MASK.
+		 * 0x0 is a valid to ignore sys-core-mask and to use devfreq-core-mask instead.
+		 */
+		dev_dbg(kbdev->dev,
+			"Zero is set on core-mask. Devfreq core-mask will be applied instead.");
+	else if ((new_core_mask & shader_present) != new_core_mask) {
 		dev_err(kbdev->dev,
 			"Invalid requested core mask 0x%llX: Includes non-existent cores (present = 0x%llX)",
 			new_core_mask, shader_present);
 		ret = -EINVAL;
 		goto exit;
-	} else if (!(new_core_mask & shader_present & ca_mask)) {
-		if (!kbase_hw_has_feature(kbdev, KBASE_HW_FEATURE_GOV_CORE_MASK_SUPPORT) ||
-		    (kbase_hw_has_feature(kbdev, KBASE_HW_FEATURE_GOV_CORE_MASK_SUPPORT) &&
-		     new_core_mask != 0)) {
-			dev_err(kbdev->dev,
-				"Invalid requested core mask 0x%llX: No intersection with currently available cores (present = 0x%llX, CA enabled = 0x%llX)",
-				new_core_mask, kbdev->gpu_props.shader_present, ca_mask);
-			ret = -EINVAL;
-			goto exit;
-		}
-	}
-
-	if (kbase_csf_dev_has_ne(kbdev)) {
+	} else if (!(new_core_mask & shader_present & devfreq_mask)) {
+		dev_err(kbdev->dev,
+			"Invalid requested core mask 0x%llX: No intersection with currently available cores (present = 0x%llX, CA enabled = 0x%llX)",
+			new_core_mask, kbdev->gpu_props.shader_present, devfreq_mask);
+		ret = -EINVAL;
+		goto exit;
+	} else if (kbase_csf_dev_has_ne(kbdev)) {
 		u64 neural_present = kbdev->gpu_props.neural_present;
 		u64 sc_with_ne = shader_present & neural_present;
 
@@ -2513,9 +2508,9 @@ static ssize_t gpuinfo_show(struct device *dev, struct device_attribute *attr, c
 		{ .id = GPU_ID_PRODUCT_LTIX, .name = "Mali-G620" },
 		{ .id = GPU_ID_PRODUCT_TKRX, .name = "Mali-G725" },
 		{ .id = GPU_ID_PRODUCT_LKRX, .name = "Mali-G625" },
-		{ .id = GPU_ID_PRODUCT_IDRX, .name = "Mali-TDRX-Immortalis" },
-		{ .id = GPU_ID_PRODUCT_TDRX, .name = "Mali-TDRX" },
-		{ .id = GPU_ID_PRODUCT_LDRX, .name = "Mali-LDRX" },
+		{ .id = GPU_ID_PRODUCT_IDRX, .name = "Mali-G1-Ultra" },
+		{ .id = GPU_ID_PRODUCT_TDRX, .name = "Mali-G1-Premium" },
+		{ .id = GPU_ID_PRODUCT_LDRX, .name = "Mali-G1-Pro" },
 	};
 	const char *product_name = "(Unknown Mali GPU)";
 	struct kbase_device *kbdev;
@@ -2701,6 +2696,7 @@ int kbase_pm_gpu_freq_init(struct kbase_device *kbdev)
 	/* Uses default reference frequency defined in below macro */
 	u64 lowest_freq_khz = DEFAULT_REF_TIMEOUT_FREQ_KHZ;
 
+#if !IS_ENABLED(CONFIG_ARM_SCMI_PERF_DOMAIN)
 	/* Only check lowest frequency in cases when OPPs are used and
 	 * present in the device tree.
 	 */
@@ -2726,6 +2722,7 @@ int kbase_pm_gpu_freq_init(struct kbase_device *kbdev)
 #else
 	dev_err(kbdev->dev, "No operating-points-v2 node or operating-points property in DT");
 #endif
+#endif /* CONFIG_ARM_SCMI_PERF_DOMAIN */
 
 	kbdev->lowest_gpu_freq_khz = lowest_freq_khz;
 
@@ -2763,10 +2760,11 @@ static ssize_t pm_poweroff_store(struct device *dev, struct device_attribute *at
 {
 	struct kbase_device *kbdev;
 	struct kbasep_pm_tick_timer_state *stt;
-	int items;
 	u64 gpu_poweroff_time;
 	unsigned int poweroff_shader_ticks, poweroff_gpu_ticks;
 	unsigned long flags;
+	char *buf_tmp;
+	char *token;
 
 	CSTD_UNUSED(attr);
 
@@ -2774,15 +2772,22 @@ static ssize_t pm_poweroff_store(struct device *dev, struct device_attribute *at
 	if (!kbdev)
 		return -ENODEV;
 
-	items = sscanf(buf, "%llu %u %u", &gpu_poweroff_time, &poweroff_shader_ticks,
-		       &poweroff_gpu_ticks);
-	if (items != 3) {
-		dev_err(kbdev->dev,
-			"Couldn't process pm_poweroff write operation.\n"
-			"Use format <gpu_poweroff_time_ns> <poweroff_shader_ticks> <poweroff_gpu_ticks>\n");
-		return -EINVAL;
-	}
+	buf_tmp = kstrdup(buf, GFP_KERNEL);
+	if (buf_tmp == NULL)
+		goto error;
 
+	token = strsep(&buf_tmp, " ");
+	if (token == NULL || kstrtoull(token, 10, &gpu_poweroff_time) < 0)
+		goto error;
+
+	token = strsep(&buf_tmp, " ");
+	if (token == NULL || kstrtou32(token, 10, &poweroff_shader_ticks) < 0)
+		goto error;
+
+	token = strsep(&buf_tmp, " ");
+	if (token == NULL || kstrtou32(token, 10, &poweroff_gpu_ticks) < 0)
+		goto error;
+	kfree(buf_tmp);
 	spin_lock_irqsave(&kbdev->hwaccess_lock, flags);
 
 	stt = &kbdev->pm.backend.shader_tick_timer;
@@ -2796,6 +2801,12 @@ static ssize_t pm_poweroff_store(struct device *dev, struct device_attribute *at
 		dev_warn(kbdev->dev, "Separate GPU poweroff delay no longer supported.\n");
 
 	return (ssize_t)count;
+error:
+	kfree(buf_tmp);
+	dev_err(kbdev->dev,
+		"Couldn't process pm_poweroff write operation.\n"
+		"Use format <gpu_poweroff_time_ns> <poweroff_shader_ticks> <poweroff_gpu_ticks>\n");
+	return -EINVAL;
 }
 
 /**
@@ -3017,8 +3028,25 @@ static int kbase_common_reg_map(struct kbase_device *kbdev)
 		goto out_ioremap;
 	}
 
-	return err;
+#if IS_ENABLED(CONFIG_ARCH_CIX)
+	if (!request_mem_region(kbdev->rcsu_reg_start, kbdev->rcsu_reg_size, dev_name(kbdev->dev))) {
+		dev_err(kbdev->dev, "RCSU register window unavailable\n");
+		err = -EIO;
+		goto out_region;
+	}
 
+	kbdev->rcsu_reg = ioremap(kbdev->rcsu_reg_start, kbdev->rcsu_reg_size);
+	if (!kbdev->rcsu_reg) {
+		dev_err(kbdev->dev, "Can't remap rcsu register window\n");
+		err = -EINVAL;
+		goto out_rcsu_ioremap;
+	}
+#endif
+	return err;
+#if IS_ENABLED(CONFIG_ARCH_CIX)
+out_rcsu_ioremap:
+	release_mem_region(kbdev->rcsu_reg_start, kbdev->rcsu_reg_size);
+#endif
 out_ioremap:
 	release_mem_region(kbdev->reg_start, kbdev->reg_size);
 out_region:
@@ -3028,12 +3056,21 @@ out_region:
 static void kbase_common_reg_unmap(struct kbase_device *const kbdev)
 {
 	if (kbdev->reg) {
-		mali_iounmap(kbdev->reg);
+		mali_iounmap((void __force __iomem *)kbdev->reg);
 		release_mem_region(kbdev->reg_start, kbdev->reg_size);
 		kbdev->reg = NULL;
 		kbdev->reg_start = 0;
 		kbdev->reg_size = 0;
 	}
+#if IS_ENABLED(CONFIG_ARCH_CIX)
+	if (kbdev->rcsu_reg) {
+		iounmap(kbdev->rcsu_reg);
+		release_mem_region(kbdev->rcsu_reg_start, kbdev->rcsu_reg_size);
+		kbdev->rcsu_reg = NULL;
+		kbdev->rcsu_reg_start = 0;
+		kbdev->rcsu_reg_size = 0;
+	}
+#endif
 }
 #endif /* !IS_ENABLED(CONFIG_MALI_NO_MALI) */
 
@@ -3044,9 +3081,15 @@ int registers_map(struct kbase_device *const kbdev)
 	 */
 	struct platform_device *pdev = to_platform_device(kbdev->dev);
 	struct resource *reg_res;
+	struct resource *rcsu_reg_res;
 	int err;
 
+#if IS_ENABLED(CONFIG_ARCH_CIX)
+	rcsu_reg_res  = platform_get_resource(pdev, IORESOURCE_MEM, 0);
+	reg_res = platform_get_resource(pdev, IORESOURCE_MEM, 1);
+#else /* !IS_ENABLED(CONFIG_ARCH_CIX) */
 	reg_res = platform_get_resource(pdev, IORESOURCE_MEM, 0);
+#endif
 	if (!reg_res) {
 		dev_err(kbdev->dev, "Invalid register resource\n");
 		return -ENOENT;
@@ -3054,7 +3097,14 @@ int registers_map(struct kbase_device *const kbdev)
 
 	kbdev->reg_start = reg_res->start;
 	kbdev->reg_size = resource_size(reg_res);
-
+#if IS_ENABLED(CONFIG_ARCH_CIX)
+	if (!rcsu_reg_res) {
+		dev_err(kbdev->dev, "Invalid rcsu register resource\n");
+		return -ENOENT;
+	}
+	kbdev->rcsu_reg_start = rcsu_reg_res->start;
+	kbdev->rcsu_reg_size = resource_size(rcsu_reg_res);
+#endif
 	err = kbase_common_reg_map(kbdev);
 	if (err) {
 		dev_err(kbdev->dev, "Failed to map registers\n");
@@ -3149,162 +3199,193 @@ void kbase_device_backend_term(struct kbase_device *kbdev)
 
 int power_control_init(struct kbase_device *kbdev)
 {
-#ifndef CONFIG_OF
-	/* Power control initialization requires at least the capability to get
-	 * regulators and clocks from the device tree, as well as parsing
-	 * arrays of unsigned integer values.
-	 *
-	 * The whole initialization process shall simply be skipped if the
-	 * minimum capability is not available.
-	 */
-	return 0;
-#else
 	struct platform_device *pdev;
 	int err = 0;
 	unsigned int i, k;
+	static const char *clk_names[BASE_MAX_NR_CLOCKS_REGULATORS] = {"gpu_clk_core", "gpu_clk_stacks"};
+	static const char *backup_clk_names[MAX_GPU_BACKUP_CLOCKS] = { "gpu_clk_200M", "gpu_clk_400M" };
+
+	if (has_acpi_companion(kbdev->dev))
+		dev_pm_set_driver_flags(kbdev->dev, DPM_FLAG_NO_DIRECT_COMPLETE);
+
 #if defined(CONFIG_REGULATOR)
-	/* Regulator array must be terminated with a NULL pointer, because of how the
-	 * Linux kernel iterates through them.
-	 */
-	static const char *const regulator_names[] = { "mali", "coregroup", "shadercores",
-						       "neuralengines", NULL };
-	static const char *avail_regulator_names[BASE_MAX_NR_CLOCKS_REGULATORS + 1];
-	/* Usually, clocks and regulators go in pairs.
-	 * It is possible for a clock domain to exist without a regulator, but not vice versa.
-	 * The reduction of 1 is to account for the NULL pointer that ends the list.
-	 */
-	BUILD_BUG_ON(ARRAY_SIZE(regulator_names) - 1 > BASE_MAX_NR_CLOCKS_REGULATORS);
+		/* Regulator array must be terminated with a NULL pointer, because of how the
+		 * Linux kernel iterates through them.
+		 */
+		static const char *const regulator_names[] = { "mali", "shadercores", NULL };
+		static const char *avail_regulator_names[BASE_MAX_NR_CLOCKS_REGULATORS + 1];
+		/* Usually, clocks and regulators go in pairs.
+		 * It is possible for a clock domain to exist without a regulator, but not vice versa.
+		 * The reduction of 1 is to account for the NULL pointer that ends the list.
+		 */
+		BUILD_BUG_ON(ARRAY_SIZE(regulator_names) - 1 > BASE_MAX_NR_CLOCKS_REGULATORS);
 #endif /* CONFIG_REGULATOR */
 
-	if (!kbdev)
-		return -ENODEV;
+		if (!kbdev)
+			return -ENODEV;
 
-	pdev = to_platform_device(kbdev->dev);
+		pdev = to_platform_device(kbdev->dev);
 
 #if defined(CONFIG_REGULATOR)
-	/* Since the error code EPROBE_DEFER causes the entire probing
-	 * procedure to be restarted from scratch at a later time,
-	 * all regulators will be released before returning.
-	 *
-	 * Any other error is ignored and the driver will continue
-	 * operating with a partial initialization of regulators.
-	 */
-	k = 0;
-	for (i = 0; i < BASE_MAX_NR_CLOCKS_REGULATORS; i++) {
-		const char *id = (i < ARRAY_SIZE(regulator_names)) ? regulator_names[i] : NULL;
+		/* Since the error code EPROBE_DEFER causes the entire probing
+		 * procedure to be restarted from scratch at a later time,
+		 * all regulators will be released before returning.
+		 *
+		 * Any other error is ignored and the driver will continue
+		 * operating with a partial initialization of regulators.
+		 */
+		k = 0;
+		for (i = 0; i < BASE_MAX_NR_CLOCKS_REGULATORS; i++) {
+			const char *id = (i < ARRAY_SIZE(regulator_names)) ? regulator_names[i] : NULL;
 
-		kbdev->regulators[k] = regulator_get_optional(kbdev->dev, id);
-		if (IS_ERR(kbdev->regulators[k])) {
-			if (err != -EPROBE_DEFER)
-				err = PTR_ERR(kbdev->regulators[k]);
-			kbdev->regulators[k] = NULL;
-		} else {
-			avail_regulator_names[k] = regulator_names[i];
-			/* Inc k, and init the next pointer to NULL */
-			avail_regulator_names[++k] = NULL;
+			kbdev->regulators[k] = regulator_get_optional(kbdev->dev, id);
+			if (IS_ERR(kbdev->regulators[k])) {
+				if (err != -EPROBE_DEFER)
+					err = PTR_ERR(kbdev->regulators[k]);
+				kbdev->regulators[k] = NULL;
+			} else {
+				avail_regulator_names[k] = regulator_names[i];
+				/* Inc k, and init the next pointer to NULL */
+				avail_regulator_names[++k] = NULL;
+			}
 		}
-	}
-	if (err == -EPROBE_DEFER) {
-		while (k > 0)
-			regulator_put(kbdev->regulators[--k]);
-		return err;
-	}
+		if (err == -EPROBE_DEFER) {
+			while (k > 0)
+				regulator_put(kbdev->regulators[--k]);
+			return err;
+		}
 
-	kbdev->nr_regulators = k;
-	dev_dbg(&pdev->dev, "Regulators probed: %u\n", kbdev->nr_regulators);
+		kbdev->nr_regulators = k;
+		dev_dbg(&pdev->dev, "Regulators probed: %u\n", kbdev->nr_regulators);
 #endif
 
-	/* Having more clocks than regulators is acceptable, while the
-	 * opposite shall not happen.
-	 *
-	 * Since the error code EPROBE_DEFER causes the entire probing
-	 * procedure to be restarted from scratch at a later time,
-	 * all clocks and regulators will be released before returning.
-	 *
-	 * Any other error is ignored and the driver will continue
-	 * operating with a partial initialization of clocks.
-	 */
-	for (i = 0; i < BASE_MAX_NR_CLOCKS_REGULATORS; i++) {
-		kbdev->clocks[i] = of_clk_get(kbdev->dev->of_node, (int)i);
-		if (IS_ERR(kbdev->clocks[i])) {
-			err = PTR_ERR(kbdev->clocks[i]);
-			kbdev->clocks[i] = NULL;
-			break;
+		/* Having more clocks than regulators is acceptable, while the
+		 * opposite shall not happen.
+		 *
+		 * Since the error code EPROBE_DEFER causes the entire probing
+		 * procedure to be restarted from scratch at a later time,
+		 * all clocks and regulators will be released before returning.
+		 *
+		 * Any other error is ignored and the driver will continue
+		 * operating with a partial initialization of clocks.
+		 */
+		for (i = 0; i < BASE_MAX_NR_CLOCKS_REGULATORS; i++) {
+			kbdev->clocks[i] = devm_clk_get(&pdev->dev, clk_names[i]);
+			if (IS_ERR(kbdev->clocks[i])) {
+				err = PTR_ERR(kbdev->clocks[i]);
+				kbdev->clocks[i] = NULL;
+				break;
+			}
+
+			err = clk_prepare_enable(kbdev->clocks[i]);
+			if (err) {
+				dev_err(kbdev->dev, "Failed to prepare and enable clock (%d)\n", err);
+				devm_clk_put(kbdev->dev, kbdev->clocks[i]);
+				break;
+			}
 		}
 
-		err = clk_prepare_enable(kbdev->clocks[i]);
-		if (err) {
-			dev_err(kbdev->dev, "Failed to prepare and enable clock (%d)\n", err);
-			clk_put(kbdev->clocks[i]);
-			break;
+		if (err == -EPROBE_DEFER) {
+			while (i > 0) {
+				clk_disable_unprepare(kbdev->clocks[--i]);
+				devm_clk_put(kbdev->dev, kbdev->clocks[i]);
+			}
+			goto clocks_probe_defer;
 		}
-	}
 
-	if (err == -EPROBE_DEFER) {
-		while (i > 0) {
-			clk_disable_unprepare(kbdev->clocks[--i]);
-			clk_put(kbdev->clocks[i]);
+		kbdev->nr_clocks = i;
+		dev_dbg(&pdev->dev, "Clocks probed: %u\n", kbdev->nr_clocks);
+
+		for (i = 0; i < MAX_GPU_BACKUP_CLOCKS; i++) {
+			kbdev->backup_clocks[i] = devm_clk_get(&pdev->dev, backup_clk_names[i]);
+			if (IS_ERR(kbdev->backup_clocks[i])) {
+				err = PTR_ERR(kbdev->backup_clocks[i]);
+				kbdev->backup_clocks[i] = NULL;
+				break;
+			}
+
+			err = clk_prepare_enable(kbdev->backup_clocks[i]);
+			if (err) {
+				dev_err(kbdev->dev, "Failed to prepare and enable backup clock (%d)\n", err);
+				devm_clk_put(kbdev->dev, kbdev->backup_clocks[i]);
+				break;
+			}
 		}
-		goto clocks_probe_defer;
-	}
+		if (err == -EPROBE_DEFER) {
+			while (i > 0) {
+				clk_disable_unprepare(kbdev->backup_clocks[--i]);
+				devm_clk_put(kbdev->dev, kbdev->backup_clocks[i]);
+			}
+			goto clocks_probe_defer;
+		}
 
-	kbdev->nr_clocks = i;
-	dev_dbg(&pdev->dev, "Clocks probed: %u\n", kbdev->nr_clocks);
+		kbdev->bk_clocks = i;
+		dev_dbg(&pdev->dev, "Backup clocks probed: %u\n", kbdev->bk_clocks);
 
-	/* Any error in parsing the OPP table from the device file
-	 * shall be ignored. The fact that the table may be absent or wrong
-	 * on the device tree of the platform shouldn't prevent the driver
-	 * from completing its initialization.
-	 */
+		/* Any error in parsing the OPP table from the device file
+		 * shall be ignored. The fact that the table may be absent or wrong
+		 * on the device tree of the platform shouldn't prevent the driver
+		 * from completing its initialization.
+		 */
 #if defined(CONFIG_PM_OPP)
 #if defined(CONFIG_REGULATOR)
 #if (KERNEL_VERSION(6, 0, 0) <= LINUX_VERSION_CODE)
-	if (kbdev->nr_regulators > 0) {
-		kbdev->token = dev_pm_opp_set_regulators(kbdev->dev, avail_regulator_names);
+		if (kbdev->nr_regulators > 0) {
+			kbdev->token = dev_pm_opp_set_regulators(kbdev->dev, avail_regulator_names);
 
-		if (kbdev->token < 0) {
-			err = kbdev->token;
-			goto regulators_probe_defer;
+			if (kbdev->token < 0) {
+				err = kbdev->token;
+				goto regulators_probe_defer;
+			}
 		}
-	}
 #elif (KERNEL_VERSION(4, 10, 0) <= LINUX_VERSION_CODE)
-	if (kbdev->nr_regulators > 0) {
-		kbdev->opp_table = dev_pm_opp_set_regulators(kbdev->dev, avail_regulator_names,
-							     BASE_MAX_NR_CLOCKS_REGULATORS);
+		if (kbdev->nr_regulators > 0) {
+			kbdev->opp_table = dev_pm_opp_set_regulators(kbdev->dev, avail_regulator_names,
+								     BASE_MAX_NR_CLOCKS_REGULATORS);
 
-		if (IS_ERR(kbdev->opp_table)) {
-			err = PTR_ERR(kbdev->opp_table);
-			goto regulators_probe_defer;
+			if (IS_ERR(kbdev->opp_table)) {
+				err = PTR_ERR(kbdev->opp_table);
+				goto regulators_probe_defer;
+			}
 		}
-	}
 #endif /* (KERNEL_VERSION(6, 0, 0) <= LINUX_VERSION_CODE) */
 #endif /* CONFIG_REGULATOR */
-	err = dev_pm_opp_of_add_table(kbdev->dev);
-	CSTD_UNUSED(err);
+		if (!has_acpi_companion(kbdev->dev))
+			err = dev_pm_opp_of_add_table(kbdev->dev);
+		CSTD_UNUSED(err);
 #endif /* CONFIG_PM_OPP */
-	return 0;
+		return 0;
 
 #if defined(CONFIG_PM_OPP) && \
 	((KERNEL_VERSION(4, 10, 0) <= LINUX_VERSION_CODE) && defined(CONFIG_REGULATOR))
 regulators_probe_defer:
-	for (i = 0; i < BASE_MAX_NR_CLOCKS_REGULATORS; i++) {
-		if (kbdev->clocks[i]) {
-			if (__clk_is_enabled(kbdev->clocks[i]))
-				clk_disable_unprepare(kbdev->clocks[i]);
-			clk_put(kbdev->clocks[i]);
-			kbdev->clocks[i] = NULL;
-		} else
-			break;
-	}
+		for (i = 0; i < BASE_MAX_NR_CLOCKS_REGULATORS; i++) {
+			if (kbdev->clocks[i]) {
+				if (__clk_is_enabled(kbdev->clocks[i]))
+					clk_disable_unprepare(kbdev->clocks[i]);
+				devm_clk_put(kbdev->dev, kbdev->clocks[i]);
+				kbdev->clocks[i] = NULL;
+			} else
+				break;
+		}
+
+		for (i = 0; i < MAX_GPU_BACKUP_CLOCKS; i++) {
+			if (kbdev->backup_clocks[i]) {
+				if (__clk_is_enabled(kbdev->backup_clocks[i]))
+					clk_disable_unprepare(kbdev->backup_clocks[i]);
+				devm_clk_put(kbdev->dev, kbdev->backup_clocks[i]);
+				kbdev->backup_clocks[i] = NULL;
+			} else
+				break;
+		}
 #endif
 
 clocks_probe_defer:
 #if defined(CONFIG_REGULATOR)
-	for (i = 0; i < BASE_MAX_NR_CLOCKS_REGULATORS; i++)
-		regulator_put(kbdev->regulators[i]);
+		for (i = 0; i < BASE_MAX_NR_CLOCKS_REGULATORS; i++)
+			regulator_put(kbdev->regulators[i]);
 #endif
-	return err;
-#endif /* CONFIG_OF */
+		return err;
 }
 
 void power_control_term(struct kbase_device *kbdev)
@@ -3328,8 +3409,22 @@ void power_control_term(struct kbase_device *kbdev)
 		if (kbdev->clocks[i]) {
 			if (__clk_is_enabled(kbdev->clocks[i]))
 				clk_disable_unprepare(kbdev->clocks[i]);
-			clk_put(kbdev->clocks[i]);
+			else
+				devm_clk_put(kbdev->dev, kbdev->clocks[i]);
+
 			kbdev->clocks[i] = NULL;
+		} else
+			break;
+	}
+
+	for (i = 0; i < MAX_GPU_BACKUP_CLOCKS; i++) {
+		if (kbdev->backup_clocks[i]) {
+			if (__clk_is_enabled(kbdev->backup_clocks[i]))
+				clk_disable_unprepare(kbdev->backup_clocks[i]);
+			else
+				devm_clk_put(kbdev->dev, kbdev->backup_clocks[i]);
+
+			kbdev->backup_clocks[i] = NULL;
 		} else
 			break;
 	}
@@ -3467,6 +3562,8 @@ static ssize_t kbase_device_debugfs_heap_reclaim_offslot_write(struct file *file
 	struct kbase_csf_heap_reclaim_offslot *const setting = sfile->private;
 	u32 read_len, timeout_ms, pages;
 	char kbuf[32];
+	char *kbuf_ptr;
+	char *token;
 
 	CSTD_UNUSED(ppos);
 
@@ -3475,7 +3572,12 @@ static ssize_t kbase_device_debugfs_heap_reclaim_offslot_write(struct file *file
 		return -EFAULT;
 	kbuf[read_len] = '\0';
 
-	if (sscanf(kbuf, "%u %u", &timeout_ms, &pages) != 2)
+	kbuf_ptr = kbuf;
+	token = strsep(&kbuf_ptr, " ");
+	if (token == NULL || kstrtou32(token, 10, &timeout_ms) < 0)
+		return -EINVAL;
+	token = strsep(&kbuf_ptr, " ");
+	if (token == NULL || kstrtou32(token, 10, &pages) < 0)
 		return -EINVAL;
 
 	setting->timeout_ms = timeout_ms;
@@ -3565,6 +3667,7 @@ static struct dentry *init_debugfs(struct kbase_device *kbdev)
 #endif
 	kbase_pbha_debugfs_init(kbdev);
 	kbase_gpu_timestamp_offset_debugfs_init(kbdev);
+	kbase_dev_mem_pool_debugfs_init(kbdev->mali_debugfs_directory, kbdev);
 
 	/* fops_* variables created by invocations of macro
 	 * MAKE_QUIRK_ACCESSORS() above.
@@ -4312,6 +4415,40 @@ static ssize_t mcu_shader_pwroff_timeout_ns_store(struct device *dev, struct dev
 
 static DEVICE_ATTR_RW(mcu_shader_pwroff_timeout_ns);
 
+/* Global flag used to determine if sky1 power model timer is enabled */
+extern bool enable_sky1_power_model;
+
+/* Get the value of sky1 power model timer switch*/
+static ssize_t enable_sky1_power_model_show(struct device *dev, struct device_attribute *att, char *buf)
+{
+    return sprintf(buf, "%d\n", enable_sky1_power_model);
+}
+
+/* Set the value of sky1 power model timer switch*/
+static ssize_t enable_sky1_power_model_store(struct device *dev, struct device_attribute *attr,
+						const char *buf, size_t count)
+{
+	struct kbase_device *kbdev = dev_get_drvdata(dev);
+	unsigned int val;
+	if (kstrtouint(buf, 10, &val) != 0)
+		return -EINVAL;
+
+	if (val == 1 && !enable_sky1_power_model) {
+		enable_sky1_power_model = true;
+		hrtimer_start(&kbdev->sky1_power_timer,
+				HR_TIMER_DELAY_MSEC(PM_POWER_MODEL_SAMPLE_INTERVAL_MS), HRTIMER_MODE_REL);
+	} else if (val == 0 && enable_sky1_power_model) {
+		enable_sky1_power_model = false;
+		hrtimer_cancel(&kbdev->sky1_power_timer);
+		/* Clear the power data in the shared address */
+		mali_writel(0, kbdev->dynamic_power_addr);
+	}
+
+    return count;
+}
+
+static DEVICE_ATTR_RW(enable_sky1_power_model);
+
 static struct attribute *kbase_scheduling_attrs[] = { NULL };
 
 static struct attribute *kbase_attrs[] = {
@@ -4330,6 +4467,7 @@ static struct attribute *kbase_attrs[] = {
 	&dev_attr_idle_hysteresis_time_ns.attr,
 	&dev_attr_mcu_shader_pwroff_timeout.attr,
 	&dev_attr_mcu_shader_pwroff_timeout_ns.attr,
+	&dev_attr_enable_sky1_power_model.attr,
 	&dev_attr_power_policy.attr,
 	&dev_attr_core_mask.attr,
 	NULL
@@ -4682,6 +4820,9 @@ static const struct dev_pm_ops kbase_pm_ops = {
 	.runtime_suspend = kbase_device_runtime_suspend,
 	.runtime_resume = kbase_device_runtime_resume,
 	.runtime_idle = kbase_device_runtime_idle,
+	.freeze = kbase_device_suspend,
+	.thaw = kbase_device_resume,
+	.restore = kbase_device_resume,
 };
 
 #if IS_ENABLED(CONFIG_OF)
@@ -4693,6 +4834,11 @@ static const struct of_device_id kbase_dt_ids[] = { { .compatible = "arm,malit6x
 MODULE_DEVICE_TABLE(of, kbase_dt_ids);
 #endif
 
+static const struct acpi_device_id kbase_acpi_ids[] = {
+	    					{ .id = "CIXH5000", .driver_data = 0 },
+						{ /* sentinel */ } };
+MODULE_DEVICE_TABLE(acpi, kbase_acpi_ids);
+
 static struct platform_driver kbase_platform_driver = {
 	.probe = kbase_platform_device_probe,
 	.remove = kbase_platform_device_remove,
@@ -4700,6 +4846,7 @@ static struct platform_driver kbase_platform_driver = {
 		   .name = KBASE_DRV_NAME,
 		   .pm = &kbase_pm_ops,
 		   .of_match_table = of_match_ptr(kbase_dt_ids),
+		   .acpi_match_table = ACPI_PTR(kbase_acpi_ids),
 		   .probe_type = PROBE_PREFER_ASYNCHRONOUS,
 	},
 };
@@ -4745,7 +4892,7 @@ module_exit(kbase_driver_exit);
 MODULE_LICENSE("GPL");
 MODULE_VERSION(MALI_RELEASE_NAME " (UK version " __stringify(BASE_UK_VERSION_MAJOR) "." __stringify(
 	BASE_UK_VERSION_MINOR) ")");
-MODULE_SOFTDEP("pre: memory_group_manager");
+MODULE_SOFTDEP("pre: memory_group_manager protected_memory_allocator");
 MODULE_INFO(import_ns, "DMA_BUF");
 
 #define CREATE_TRACE_POINTS

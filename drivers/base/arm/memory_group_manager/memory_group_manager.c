@@ -31,6 +31,7 @@
 #endif
 #include <linux/mm.h>
 #include <linux/memory_group_manager.h>
+#include <linux/acpi.h>
 
 #ifndef CSTD_UNUSED
 #define CSTD_UNUSED(x) ((void)(x))
@@ -310,22 +311,7 @@ static u64 example_mgm_update_gpu_pte(struct memory_group_manager_device *const 
 	if (WARN_ON(group_id >= MEMORY_GROUP_MANAGER_NR_GROUPS))
 		return pte;
 
-	/* If a page is mapped uncached on the CPU but cached on the GPU, it will be considered to
-	 * have Mismatched Memory Attributes (MMA), and the MMA_VIOLATION bit will be set in the
-	 * pte_flags argument.
-	 *
-	 * If the system requires consistent memory attributes external to the GPU, system
-	 * integrators must allocate one of the PBHA values (range 1-15) for this feature, and
-	 * specify the value either via the mma-wa-id devicetree property or via the mma_wa_id
-	 * module parameter, which is then passed into this function via the pbha_id parameter. The
-	 * GPU will continue to use cached transactions internally, but use non-cacheable
-	 * transactions externally. Note that system integrators may choose not to set the PBHA
-	 *  value here if their system does not require it.
-	 */
-	if (pte_flags & BIT(MMA_VIOLATION)) {
-		pr_warn_once("MMA violation! Applying PBHA override workaround to PTE\n");
-		pte |= ((u64)pbha_id << PTE_PBHA_SHIFT) & PTE_PBHA_MASK;
-	}
+	pte |= ((u64)group_id << PTE_PBHA_SHIFT) & PTE_PBHA_MASK;
 
 	/* Address could be translated into a different bus address here */
 	pte |= ((u64)1 << PTE_RES_BIT_MULTI_AS_SHIFT);
@@ -485,6 +471,12 @@ static const struct of_device_id memory_group_manager_dt_ids[] = {
 };
 MODULE_DEVICE_TABLE(of, memory_group_manager_dt_ids);
 
+static const struct acpi_device_id memory_group_manager_acpi_ids[] = {
+	{ .id = "CIXHA013", .driver_data = 0 },
+	{ /* sentinel */ }
+};
+MODULE_DEVICE_TABLE(acpi, memory_group_manager_acpi_ids);
+
 static struct platform_driver
 	memory_group_manager_driver = { .probe = memory_group_manager_probe,
 					.remove = memory_group_manager_remove,
@@ -492,6 +484,7 @@ static struct platform_driver
 						.name = "physical-memory-group-manager",
 						.of_match_table =
 							of_match_ptr(memory_group_manager_dt_ids),
+						.acpi_match_table = ACPI_PTR(memory_group_manager_acpi_ids),
 						/*
 		 * Prevent the mgm_dev from being unbound and freed, as other's
 		 * may have pointers to it and would get confused, or crash, if

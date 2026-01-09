@@ -1,7 +1,7 @@
 /* SPDX-License-Identifier: GPL-2.0 WITH Linux-syscall-note */
 /*
  *
- * (C) COPYRIGHT 2013-2024 ARM Limited. All rights reserved.
+ * (C) COPYRIGHT 2013-2025 ARM Limited. All rights reserved.
  *
  * This program is free software and is provided to you under the terms of the
  * GNU General Public License version 2 as published by the Free Software
@@ -86,7 +86,11 @@ enum {
  * interface should sample counters with a resolution in the order of
  * milliseconds, while keeping GPU overhead as limited as possible.
  */
+#if !IS_ENABLED(CONFIG_MALI_CIX_POWER_MODEL)
 #define IPA_CONTROL_TIMER_DEFAULT_VALUE_MS ((u32)10) /* 10 milliseconds */
+#else
+#define IPA_CONTROL_TIMER_DEFAULT_VALUE_MS ((u32)5) /* 5 milliseconds */
+#endif /* CONFIG_MALI_CIX_POWER_MODEL */
 
 /* Default period for DVFS sampling (can be overridden by platform header) */
 #ifndef DEFAULT_PM_DVFS_PERIOD
@@ -181,7 +185,13 @@ enum {
  *
  * Based on 2500ms timeout at nominal 100MHz, scaled from a 50MHz GPU system.
  */
-#define CSF_PM_TIMEOUT_CYCLES (250000000)
+
+/* TODO: This is just a workaround change for DPTSW-13014 issue.
+ * GPU may experience high latency when setting  the GLB_ALLOC_EN register
+ * in certain extreme scenarios.
+ * Appropriately increasing this latency can avoid GPU reset issues.
+ */
+#define CSF_PM_TIMEOUT_CYCLES (500000000)
 
 /* Waiting timeout in clock cycles for a CSG to be suspended.
  *
@@ -232,18 +242,23 @@ enum {
  */
 #define CSF_FIRMWARE_PING_TIMEOUT_CYCLES (600000000ull)
 
-/* Waiting timeout for a KCPU queue's fence signal blocked to long, in clock cycles.
- *
- * Based on 10s timeout at 100MHz, scaled from a 50MHz GPU system.
- */
+/* Waiting timeout for a KCPU queue's fence signal blocked too long, in milliseconds */
 #if IS_ENABLED(CONFIG_MALI_VECTOR_DUMP)
 /* Set a large value to avoid timing out while vector dumping */
-#define KCPU_FENCE_SIGNAL_TIMEOUT_CYCLES (250000000000ull)
-#define KCPU_FENCE_SIGNAL_TIMEOUT_CYCLES_FPGA (250000000000ull)
+#define KCPU_FENCE_SIGNAL_TIMEOUT_MS (1000000)
+#define KCPU_FENCE_SIGNAL_TIMEOUT_MS_FPGA (5000000)
 #else
-#define KCPU_FENCE_SIGNAL_TIMEOUT_CYCLES (1000000000ull)
-#define KCPU_FENCE_SIGNAL_TIMEOUT_CYCLES_FPGA (2500000000ull)
+#ifdef USING_DOCKER_MODE
+#define KCPU_FENCE_SIGNAL_TIMEOUT_MS (200000)
+#define KCPU_FENCE_SIGNAL_TIMEOUT_MS_FPGA (1000000)
+#else
+#define KCPU_FENCE_SIGNAL_TIMEOUT_MS (10000)
+#define KCPU_FENCE_SIGNAL_TIMEOUT_MS_FPGA (50000)
 #endif
+#endif
+
+/* MAX allowed timeout value(ms) on host side for fence signal timeout*/
+#define MAX_FENCE_SIGNAL_TIMEOUT_MS (30000)
 
 /* Timeout for polling the GPU in clock cycles.
  *
