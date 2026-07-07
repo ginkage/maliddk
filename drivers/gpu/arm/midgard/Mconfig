@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: GPL-2.0 WITH Linux-syscall-note
 #
-# (C) COPYRIGHT 2012-2024 ARM Limited. All rights reserved.
+# (C) COPYRIGHT 2012-2026 ARM Limited. All rights reserved.
 #
 # This program is free software and is provided to you under the terms of the
 # GNU General Public License version 2 as published by the Free Software
@@ -30,8 +30,6 @@ menuconfig MALI_MIDGARD
 config MALI_PLATFORM_NAME
 	depends on MALI_MIDGARD
 	string "Platform name"
-	default "hisilicon" if PLATFORM_HIKEY960
-	default "hisilicon" if PLATFORM_HIKEY970
 	default "devicetree"
 	help
 	  Enter the name of the desired platform configuration directory to
@@ -50,6 +48,7 @@ choice
 config MALI_REAL_HW
 	bool "Enable build of Mali kernel driver for real HW"
 	depends on MALI_MIDGARD
+	tag ARM_INTERNAL
 	help
 	  This is the default HW backend.
 
@@ -105,6 +104,7 @@ config MALI_MIDGARD_ENABLE_TRACE
 	depends on MALI_MIDGARD
 	default y if MALI_DEBUG
 	default n
+	tag ARM_INTERNAL
 	help
 	  Enables tracing in kbase. Trace log available through
 	  the "mali_trace" debugfs file, when the CONFIG_DEBUG_FS is enabled
@@ -119,6 +119,7 @@ config MALI_DMA_BUF_MAP_ON_DEMAND
 	depends on MALI_MIDGARD
 	default n
 	default y if !DMA_BUF_SYNC_IOCTL_SUPPORTED
+	tag ARM_INTERNAL
 	help
 	  This option will cause kbase to set up the GPU mapping of imported
 	  dma-buf when needed to run atoms. This is the legacy behavior.
@@ -130,6 +131,7 @@ config MALI_DMA_BUF_LEGACY_COMPAT
 	bool "Enable legacy compatibility cache flush on dma-buf map"
 	depends on MALI_MIDGARD && !MALI_DMA_BUF_MAP_ON_DEMAND
 	default n
+	tag ARM_INTERNAL
 	help
 	  This option enables compatibility with legacy dma-buf mapping
 	  behavior, then the dma-buf is mapped on import, by adding cache
@@ -142,7 +144,6 @@ config MALI_DMA_BUF_LEGACY_COMPAT
 
 config MALI_CORESIGHT
 	depends on MALI_MIDGARD && MALI_CSF_SUPPORT && !NO_MALI
-	select CSFFW_DEBUG_FW_AS_RW
 	bool "Enable Kbase CoreSight tracing support"
 	default n
 
@@ -181,6 +182,19 @@ config LARGE_PAGE_SUPPORT
 	  This depends on GPU support.
 
 	  If in doubt, say Y.
+
+config MALI_PAGE_MIGRATION
+	bool "Support for page migration"
+	depends on MALI_MIDGARD && MALI_EXPERT
+	default n
+	help
+	  EXPERIMENTAL: allows runtime page migration to be operational (non-Android platforms).
+
+	  Note that this option only enables the page migration on experimental basis
+	  with non-Android build. Incidentally enables it on Android platforms will cause
+	  compile-time error and fail the build.
+
+	  If in doubt, say N.
 
 config MALI_DEBUG
 	bool "Enable debug build"
@@ -246,6 +260,7 @@ config MALI_JOB_DUMP
 	bool "Enable system level support needed for job dumping"
 	depends on MALI_MIDGARD && MALI_EXPERT
 	default n
+	tag ARM_INTERNAL
 	help
 	  Choose this option to enable system level support needed for
 	  job dumping. This is typically used for instrumentation but has
@@ -256,7 +271,8 @@ config MALI_HW_ERRATA_1485982_NOT_AFFECTED
 	bool "Disable workaround for KBASE_HW_ISSUE_GPU2017_1336"
 	depends on MALI_MIDGARD && MALI_EXPERT
 	default n
-	default y if PLATFORM_JUNO
+	default y if PLATFORM_VERSAL || PLATFORM_JUNO
+	tag ARM_INTERNAL
 	help
 	  This option disables the default workaround for GPU2017-1336. The
 	  workaround keeps the L2 cache powered up except for powerdown and reset.
@@ -295,6 +311,7 @@ choice
 config MALI_FW_TRACE_MODE_MANUAL
 	bool "manual mode"
 	depends on MALI_MIDGARD
+	tag ARM_INTERNAL
 	help
 	  firmware log can be read manually by the userspace (and it will
 	  also be dumped automatically into dmesg on GPU reset).
@@ -302,6 +319,7 @@ config MALI_FW_TRACE_MODE_MANUAL
 config MALI_FW_TRACE_MODE_AUTO_PRINT
 	bool "automatic printing mode"
 	depends on MALI_MIDGARD
+	tag ARM_INTERNAL
 	help
 	  firmware log will be periodically emptied into dmesg, manual
 	  reading through debugfs is disabled.
@@ -309,6 +327,7 @@ config MALI_FW_TRACE_MODE_AUTO_PRINT
 config MALI_FW_TRACE_MODE_AUTO_DISCARD
 	bool "automatic discarding mode"
 	depends on MALI_MIDGARD
+	tag ARM_INTERNAL
 	help
 	  firmware log will be periodically discarded, the remaining log can be
 	  read manually by the userspace (and it will also be dumped

@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: GPL-2.0 WITH Linux-syscall-note
 #
-# (C) COPYRIGHT 2012-2024 ARM Limited. All rights reserved.
+# (C) COPYRIGHT 2012-2025 ARM Limited. All rights reserved.
 #
 # This program is free software and is provided to you under the terms of the
 # GNU General Public License version 2 as published by the Free Software
@@ -18,18 +18,27 @@
 #
 #
 
-# make $(src) as absolute path if it is not already, by prefixing $(srctree)
-# This is to prevent any build issue due to wrong path.
-src:=$(if $(patsubst /%,,$(src)),$(srctree)/$(src),$(src))
+# make $(src) as absolute path if it is not already, by prefixing $(srctree) or $(srcroot)
+# depending on Kernel Version (use srctree for < 6.13). This is to prevent any build issue
+# due to wrong path.
+ifeq ($(shell expr $(VERSION) \>= 6), 1)
+    ifeq ($(VERSION), 6)
+        ifeq ($(shell expr $(PATCHLEVEL) \< 13), 1)
+            src:=$(if $(patsubst /%,,$(src)),$(srctree)/$(src),$(src))
+        else
+            src:=$(if $(patsubst /%,,$(src)),$(realpath $(srcroot))/$(src),$(src))
+        endif
+    else
+        src:=$(if $(patsubst /%,,$(src)),$(realpath $(srcroot))/$(src),$(src))
+    endif
+else
+    src:=$(if $(patsubst /%,,$(src)),$(srctree)/$(src),$(src))
+endif
 
 #
 # Prevent misuse when Kernel configurations are not present by default
 # in out-of-tree builds
 #
-ifeq ($(CONFIG_DMA_SHARED_BUFFER),n)
-    $(error CONFIG_DMA_SHARED_BUFFER must be set in Kernel configuration)
-endif
-
 ifeq ($(CONFIG_PM_DEVFREQ),n)
     $(error CONFIG_PM_DEVFREQ must be set in Kernel configuration)
 endif
@@ -63,7 +72,7 @@ endif
 #
 
 # Driver version string which is returned to userspace via an ioctl
-MALI_RELEASE_NAME ?= '"r54p0-00eac0"'
+MALI_RELEASE_NAME ?= '"r56p0-18eac0"'
 # Set up defaults if not defined by build system
 ifeq ($(CONFIG_MALI_DEBUG), y)
     MALI_UNIT_TEST = 1
@@ -130,7 +139,6 @@ subdir-ccflags-y += $(ccflags-y)
 # Kernel Modules
 #
 obj-$(CONFIG_MALI_MIDGARD) += mali_kbase.o
-obj-$(CONFIG_MALI_HAS_VIRTUALIZATION) += ../arbitration/
 obj-$(CONFIG_MALI_KUTF)    += tests/
 
 mali_kbase-y := \
@@ -166,7 +174,9 @@ mali_kbase-y := \
     mali_power_gpu_frequency_trace.o \
     mali_kbase_trace_gpu_mem.o \
     mali_kbase_pbha.o \
-    mali_kbase_io.o
+    mali_kbase_io.o \
+    mali_kbase_am.o \
+    mali_kbase_am_reg.o
 
 mali_kbase-$(CONFIG_DEBUG_FS) += mali_kbase_pbha_debugfs.o
 
@@ -181,7 +191,6 @@ mali_kbase-$(CONFIG_MALI_TRACE_POWER_GPU_WORK_PERIOD) += \
 
 
 INCLUDE_SUBDIR = \
-    $(src)/arbiter/Kbuild \
     $(src)/context/Kbuild \
     $(src)/debug/Kbuild \
     $(src)/device/Kbuild \
@@ -193,6 +202,7 @@ INCLUDE_SUBDIR = \
     $(src)/hw_access/Kbuild \
     $(src)/thirdparty/Kbuild \
     $(src)/platform/$(MALI_PLATFORM_DIR)/Kbuild
+
 
 ifeq ($(CONFIG_MALI_CSF_SUPPORT),y)
     INCLUDE_SUBDIR += $(src)/csf/Kbuild

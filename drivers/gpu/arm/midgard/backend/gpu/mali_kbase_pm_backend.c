@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0 WITH Linux-syscall-note
 /*
  *
- * (C) COPYRIGHT 2010-2024 ARM Limited. All rights reserved.
+ * (C) COPYRIGHT 2010-2025 ARM Limited. All rights reserved.
  *
  * This program is free software and is provided to you under the terms of the
  * GNU General Public License version 2 as published by the Free Software
@@ -25,6 +25,7 @@
 
 #include <mali_kbase.h>
 #include <hw_access/mali_kbase_hw_access_regmap.h>
+#include <mali_kbase_am.h>
 #include <mali_kbase_config_defaults.h>
 #include <mali_kbase_io.h>
 
@@ -92,6 +93,21 @@ void kbase_pm_register_access_enable(struct kbase_device *kbdev)
 	if (callbacks)
 		callbacks->power_on_callback(kbdev);
 
+	/* Call AM power-on handler if it is am_standalone mode. */
+	if (kbdev->am_standalone) {
+		unsigned long flags;
+		int err;
+
+		spin_lock_irqsave(&kbdev->hwaccess_lock, flags);
+		kbase_io_clear_status(kbdev->io, KBASE_IO_STATUS_AM_OFF);
+		err = kbase_am_power_on(kbdev);
+		if (err) {
+			err = kbase_am_system_reset(kbdev);
+			WARN(err, "Access manager resume failed (err=%d).", err);
+		}
+		spin_unlock_irqrestore(&kbdev->hwaccess_lock, flags);
+	}
+
 	kbase_io_clear_status(kbdev->io, KBASE_IO_STATUS_GPU_OFF);
 }
 
@@ -102,6 +118,16 @@ void kbase_pm_register_access_disable(struct kbase_device *kbdev)
 	callbacks = (struct kbase_pm_callback_conf *)POWER_MANAGEMENT_CALLBACKS;
 
 	kbase_io_set_status(kbdev->io, KBASE_IO_STATUS_GPU_OFF);
+
+	/* Call AM power-off handler if it is am_standalone mode. */
+	if (kbdev->am_standalone) {
+		unsigned long flags;
+
+		spin_lock_irqsave(&kbdev->hwaccess_lock, flags);
+		kbase_am_power_off(kbdev);
+		kbase_io_set_status(kbdev->io, KBASE_IO_STATUS_AM_OFF);
+		spin_unlock_irqrestore(&kbdev->hwaccess_lock, flags);
+	}
 
 	if (callbacks)
 		callbacks->power_off_callback(kbdev);
@@ -115,6 +141,7 @@ int kbase_hwaccess_pm_init(struct kbase_device *kbdev)
 
 	mutex_init(&kbdev->pm.lock);
 	kbdev->pm.runtime_suspend_result = 0;
+	kbdev->pm.backend.gpu_sleep_allowed = 0;
 
 	kbdev->pm.backend.gpu_poweroff_wait_wq =
 		alloc_workqueue("kbase_pm_poweroff_wait", WQ_HIGHPRI | WQ_UNBOUND, 1);
@@ -122,10 +149,6 @@ int kbase_hwaccess_pm_init(struct kbase_device *kbdev)
 		return -ENOMEM;
 
 	INIT_WORK(&kbdev->pm.backend.gpu_poweroff_wait_work, kbase_pm_gpu_poweroff_wait_wq);
-
-	kbdev->pm.backend.ca_cores_enabled = ~0ull;
-	if (kbase_hw_has_feature(kbdev, KBASE_HW_FEATURE_GOV_CORE_MASK_SUPPORT))
-		kbdev->pm.backend.ca_gov_cores_enabled = ~0ull;
 
 	init_waitqueue_head(&kbdev->pm.backend.gpu_in_desired_state_wait);
 
@@ -142,7 +165,7 @@ int kbase_hwaccess_pm_init(struct kbase_device *kbdev)
 
 	init_waitqueue_head(&kbdev->pm.zero_active_count_wait);
 	init_waitqueue_head(&kbdev->pm.resume_wait);
-	kbdev->pm.active_count = 0;
+	atomic_set(&kbdev->pm.active_count, 0);
 
 	spin_lock_init(&kbdev->pm.backend.gpu_cycle_counter_requests_lock);
 
@@ -166,7 +189,6 @@ int kbase_hwaccess_pm_init(struct kbase_device *kbdev)
 	kbase_hwcnt_context_disable(kbdev->hwcnt_gpu_ctx);
 
 	if (IS_ENABLED(CONFIG_PM)) {
-		kbdev->pm.backend.gpu_sleep_allowed = 0;
 		if (kbase_hw_has_feature(kbdev, KBASE_HW_FEATURE_GPU_SLEEP) &&
 		    !kbase_hw_has_issue(kbdev, KBASE_HW_ISSUE_TURSEHW_1997) &&
 		    kbdev->pm.backend.callback_power_runtime_gpu_active &&
@@ -578,7 +600,7 @@ static int kbase_pm_do_poweroff_sync(struct kbase_device *kbdev)
 	unsigned long flags;
 	int ret;
 
-	WARN_ON(kbdev->pm.active_count);
+	WARN_ON(atomic_read(&kbdev->pm.active_count));
 
 	ret = kbase_pm_wait_for_poweroff_work_complete(kbdev);
 	if (ret)
@@ -668,6 +690,7 @@ int kbase_hwaccess_pm_powerup(struct kbase_device *kbdev, unsigned int flags)
 {
 	unsigned long irq_flags;
 	int ret;
+	struct kbase_pm_core_masks all_core_masks;
 
 	KBASE_DEBUG_ASSERT(kbdev != NULL);
 
@@ -685,10 +708,6 @@ int kbase_hwaccess_pm_powerup(struct kbase_device *kbdev, unsigned int flags)
 		return ret;
 	}
 
-	if (kbase_hw_has_feature(kbdev, KBASE_HW_FEATURE_GOV_CORE_MASK_SUPPORT))
-		kbdev->pm.sysfs_gov_core_mask = kbdev->gpu_props.shader_present;
-
-	kbdev->pm.debug_core_mask = kbdev->gpu_props.shader_present;
 	spin_lock_irqsave(&kbdev->hwaccess_lock, irq_flags);
 	/* Set the initial value for 'shaders_avail'. It would be later
 	 * modified only from the MCU state machine, when the shader core
@@ -696,13 +715,14 @@ int kbase_hwaccess_pm_powerup(struct kbase_device *kbdev, unsigned int flags)
 	 * indicate the mask of cores that are currently being used by FW for
 	 * the allocation of endpoints requested by CSGs.
 	 */
-	kbdev->pm.backend.shaders_avail = kbase_pm_ca_get_core_mask(kbdev);
+	all_core_masks = kbase_pm_ca_get_core_masks(kbdev);
+	kbdev->pm.backend.shaders_avail = all_core_masks.pm_core_mask_alloc_en;
 	spin_unlock_irqrestore(&kbdev->hwaccess_lock, irq_flags);
 
 	/* Pretend the GPU is active to prevent a power policy turning the GPU
 	 * cores off
 	 */
-	kbdev->pm.active_count = 1;
+	atomic_set(&kbdev->pm.active_count, 1);
 
 	if (IS_ENABLED(CONFIG_PM) && kbdev->pm.backend.callback_power_runtime_gpu_active) {
 		/* Take the RPM reference count to match with the internal
@@ -756,7 +776,7 @@ KBASE_EXPORT_TEST_API(kbase_hwaccess_pm_halt);
 void kbase_hwaccess_pm_term(struct kbase_device *kbdev)
 {
 	KBASE_DEBUG_ASSERT(kbdev != NULL);
-	KBASE_DEBUG_ASSERT(kbdev->pm.active_count == 0);
+	WARN_ON(atomic_read(&kbdev->pm.active_count) != 0);
 	KBASE_DEBUG_ASSERT(kbdev->pm.backend.gpu_cycle_counter_requests == 0);
 
 	cancel_work_sync(&kbdev->pm.backend.hwcnt_disable_work);
@@ -798,13 +818,8 @@ void kbase_pm_set_debug_core_mask(struct kbase_device *kbdev, u64 new_core_mask)
 	lockdep_assert_held(&kbdev->hwaccess_lock);
 	lockdep_assert_held(&kbdev->pm.lock);
 
-	if (kbase_hw_has_feature(kbdev, KBASE_HW_FEATURE_GOV_CORE_MASK_SUPPORT)) {
-		kbdev->pm.sysfs_gov_core_mask = new_core_mask;
-		kbase_pm_ca_set_gov_core_mask_nolock(kbdev, SYSFS_COREMASK, new_core_mask);
-	} else {
-		kbdev->pm.debug_core_mask = new_core_mask;
-		kbase_pm_update_dynamic_cores_onoff(kbdev);
-	}
+	kbase_pm_ca_set_core_mask(kbdev, PM_CA_COREMASK_TYPE_SYSFS, new_core_mask);
+	kbase_pm_update_dynamic_cores_onoff(kbdev);
 }
 KBASE_EXPORT_TEST_API(kbase_pm_set_debug_core_mask);
 
@@ -866,58 +881,6 @@ void kbase_hwaccess_pm_resume(struct kbase_device *kbdev)
 	kbase_pm_unlock(kbdev);
 }
 
-void kbase_pm_handle_gpu_lost(struct kbase_device *kbdev)
-{
-	unsigned long flags;
-	struct kbase_arbiter_vm_state *arb_vm_state = kbdev->pm.arb_vm_state;
-
-	lockdep_assert_held(&arb_vm_state->vm_state_lock);
-
-	if (!kbase_has_arbiter(kbdev)) {
-		dev_warn(kbdev->dev, "%s called with no active arbiter!\n", __func__);
-		return;
-	}
-
-	if (kbase_io_is_aw_removed(kbdev)) {
-		unsigned long flags_sched;
-
-		/* GPU is no longer mapped to VM.  So no interrupts will
-		 * be received and Mali registers have been replaced by
-		 * dummy RAM
-		 */
-
-		spin_lock_irqsave(&kbdev->hwaccess_lock, flags);
-
-
-		kbase_csf_scheduler_spin_lock(kbdev, &flags_sched);
-		if (atomic_read(&kbdev->hwaccess.backend.reset_gpu) != KBASE_RESET_GPU_NOT_PENDING)
-			dev_warn(kbdev->dev, "GPU reset pending at the time of GPU lost event");
-		atomic_set(&kbdev->hwaccess.backend.reset_gpu, KBASE_RESET_GPU_NOT_PENDING);
-		kbase_csf_scheduler_spin_unlock(kbdev, flags_sched);
-
-		spin_unlock_irqrestore(&kbdev->hwaccess_lock, flags);
-
-		kbase_synchronize_irqs(kbdev);
-
-		/* Release the vm_state_lock to avoid lock ordering issue with Scheduler lock */
-		mutex_unlock(&arb_vm_state->vm_state_lock);
-		/* Scheduler reset happens outside of spinlock due to the mutex it acquires */
-		kbase_csf_scheduler_reset(kbdev, true);
-		kbase_csf_scheduler_lock(kbdev);
-		kbase_csf_scheduler_pm_suspend_no_lock(kbdev);
-		kbase_csf_scheduler_unlock(kbdev);
-		mutex_lock(&arb_vm_state->vm_state_lock);
-
-		/* Update kbase status */
-		spin_lock_irqsave(&kbdev->hwaccess_lock, flags);
-		kbdev->protected_mode = false;
-		kbase_pm_update_state(kbdev);
-		spin_unlock_irqrestore(&kbdev->hwaccess_lock, flags);
-
-		/* Cancel any pending HWC dumps */
-		kbase_hwcnt_backend_csf_on_unrecoverable_error(&kbdev->hwcnt_gpu_iface);
-	}
-}
 
 int kbase_pm_force_mcu_wakeup_after_sleep(struct kbase_device *kbdev)
 {
@@ -935,9 +898,20 @@ int kbase_pm_force_mcu_wakeup_after_sleep(struct kbase_device *kbdev)
 	return kbase_pm_wait_for_desired_state(kbdev);
 }
 
-static int pm_handle_mcu_sleep_on_runtime_suspend(struct kbase_device *kbdev)
+/**
+ * pm_handle_mcu_sleep_on_runtime_suspend() - Handle RT suspend when the MCU
+ *                                            SM is in IN_SLEEP state
+ *
+ * @kbdev: The KBase device
+ * @wake_up_sched: Whether the scheduler should be woken up after a successful
+ *                 suspension
+ *
+ * Return: 0 on success, negative value otherwise.
+ */
+static int pm_handle_mcu_sleep_on_runtime_suspend(struct kbase_device *kbdev, bool *wake_up_sched)
 {
 	unsigned long flags;
+	bool suspension_aborted = false;
 	int ret;
 
 	lockdep_assert_held(&kbdev->csf.scheduler.lock);
@@ -985,24 +959,94 @@ static int pm_handle_mcu_sleep_on_runtime_suspend(struct kbase_device *kbdev)
 	/* Power down L2 cache */
 	spin_lock_irqsave(&kbdev->hwaccess_lock, flags);
 	kbdev->pm.backend.gpu_wakeup_override = false;
-	kbase_pm_update_state(kbdev);
-	spin_unlock_irqrestore(&kbdev->hwaccess_lock, flags);
-
 	/* After re-acquiring the kbdev->pm.lock, check if the device
 	 * became active (or active then idle) meanwhile.
 	 */
-	if (kbdev->pm.active_count || kbdev->pm.backend.poweroff_wait_in_progress) {
+	if (atomic_read(&kbdev->pm.active_count) || kbdev->pm.backend.poweroff_wait_in_progress ||
+	    ret || atomic_read(&kbdev->faults_pending)) {
 		dev_dbg(kbdev->dev,
 			"Device became active on runtime suspend after suspending Scheduler");
+		suspension_aborted = true;
+		ret = -EBUSY;
+	} else if (is_gpu_level_suspend_supported(kbdev))
+		kbdev->pm.backend.gpu_sleep_mode_active = false;
+	kbase_pm_update_state(kbdev);
+	spin_unlock_irqrestore(&kbdev->hwaccess_lock, flags);
+
+	if (!ret) {
+		ret = kbase_pm_wait_for_desired_state(kbdev);
+		if (ret)
+			dev_warn(kbdev->dev, "Wait for power down failed on runtime suspend");
+	}
+
+	/* CSG slots' state must be checked and saved if we have attempted to
+	 * power down. There are several possibilities:
+	 * 1. GPU suspended successfully, scheduler doesn't need resuming.
+	 * 2. GPU suspended successfully, scheduler needs to resume.
+	 * 3. GPU failed to suspend i.e., not all slots suspended successfully:
+	 *    we trigger GPU reset. */
+	if (is_gpu_level_suspend_supported(kbdev) && likely(!suspension_aborted)) {
+		if (!kbase_csf_scheduler_check_gls_success(kbdev)) {
+
+			/* The suspend of CSGs failed,
+			 * trigger the GPU reset to be in a deterministic state.
+			 */
+			if (kbase_prepare_to_reset_gpu(kbdev, RESET_FLAGS_NONE))
+				kbase_reset_gpu(kbdev);
+
+			ret = -EBUSY;
+		}
+	}
+
+	/* When succeeded, both the gls and non-gls needs to finalize common wake-up */
+	if (!ret)
+		*wake_up_sched = kbase_csf_scheduler_finalize_gpu_suspend(kbdev);
+
+	return ret;
+}
+
+/**
+ * pm_handle_mcu_off_on_runtime_suspend() - Handle RT suspend when the MCU SM
+ *                                          is in OFF state
+ *
+ * @kbdev: The KBase device
+ * @wake_up_sched: Whether the scheduler should be woken up after a successful
+ *                 suspension
+ *
+ * Return: 0 on success, negative value otherwise.
+ */
+static int pm_handle_mcu_off_on_runtime_suspend(struct kbase_device *kbdev, bool *wake_up_sched)
+{
+	int ret = 0;
+
+	lockdep_assert_held(&kbdev->csf.scheduler.lock);
+	lockdep_assert_held(&kbdev->pm.lock);
+
+	/* If the scheduler is already suspended, there is
+	 * no reason to handle the runtime suspend.
+	 */
+	if (kbdev->csf.scheduler.state == SCHED_SUSPENDED || !is_gpu_level_suspend_supported(kbdev))
+		return 0;
+
+	ret = kbase_csf_scheduler_handle_runtime_suspend(kbdev);
+
+	/* If GPU-level suspension is supported then all CSGs must have been
+	 * suspended automatically when the MCU becomes halted. We'd need to
+	 * check and clean up the CSG slots now.
+	 */
+	if (!kbase_csf_scheduler_check_gls_success(kbdev)) {
+
+		/* The suspend of CSGs failed,
+		 * trigger the GPU reset to be in a deterministic state.
+		 */
+		if (kbase_prepare_to_reset_gpu(kbdev, RESET_FLAGS_NONE))
+			kbase_reset_gpu(kbdev);
+
 		ret = -EBUSY;
 	}
 
-	if (ret)
-		return ret;
-
-	ret = kbase_pm_wait_for_desired_state(kbdev);
-	if (ret)
-		dev_warn(kbdev->dev, "Wait for power down failed on runtime suspend");
+	if (!ret)
+		*wake_up_sched = kbase_csf_scheduler_finalize_gpu_suspend(kbdev);
 
 	return ret;
 }
@@ -1012,6 +1056,7 @@ int kbase_pm_handle_runtime_suspend(struct kbase_device *kbdev)
 	enum kbase_mcu_state mcu_state;
 	bool exit_early = false;
 	unsigned long flags;
+	bool wake_up_sched = false;
 	int ret = 0;
 
 	spin_lock_irqsave(&kbdev->hwaccess_lock, flags);
@@ -1066,7 +1111,7 @@ int kbase_pm_handle_runtime_suspend(struct kbase_device *kbdev)
 	 * the fact that pm.lock is released before invoking Scheduler function
 	 * to suspend the CSGs.
 	 */
-	if (kbdev->pm.active_count || kbdev->pm.backend.poweroff_wait_in_progress ||
+	if (atomic_read(&kbdev->pm.active_count) || kbdev->pm.backend.poweroff_wait_in_progress ||
 	    kbdev->pm.runtime_active) {
 		dev_dbg(kbdev->dev, "Device became active on runtime suspend");
 		ret = -EBUSY;
@@ -1092,10 +1137,27 @@ int kbase_pm_handle_runtime_suspend(struct kbase_device *kbdev)
 	}
 	spin_unlock_irqrestore(&kbdev->hwaccess_lock, flags);
 
-	if (mcu_state == KBASE_MCU_IN_SLEEP) {
-		ret = pm_handle_mcu_sleep_on_runtime_suspend(kbdev);
+	/* Runtime suspend callback might be invoked without an active
+	 * scheduler. This could happen if the autosuspend_delay_ms is set to
+	 * a low value that allows the callback to be invoked before the driver
+	 * has finished initialisation, or just after the scheduler has
+	 * terminated during module unloading.
+	 */
+	if (likely(kbdev->csf.scheduler.kthread_running)) {
+		switch (mcu_state) {
+		case KBASE_MCU_OFF:
+			ret = pm_handle_mcu_off_on_runtime_suspend(kbdev, &wake_up_sched);
+			break;
+		case KBASE_MCU_IN_SLEEP:
+			ret = pm_handle_mcu_sleep_on_runtime_suspend(kbdev, &wake_up_sched);
+			break;
+		default:
+			break;
+		}
 		if (ret)
 			goto unlock;
+	} else {
+		dev_dbg(kbdev->dev, "Scheduler not yet initialized or has terminated");
 	}
 
 	/* Disable interrupts and turn off the GPU clocks */
@@ -1123,6 +1185,8 @@ int kbase_pm_handle_runtime_suspend(struct kbase_device *kbdev)
 
 unlock:
 	kbase_pm_unlock(kbdev);
+	if (!ret && wake_up_sched)
+		kbase_csf_scheduler_wakeup(kbdev);
 	kbase_csf_scheduler_unlock(kbdev);
 	kbase_reset_gpu_allow(kbdev);
 out:
@@ -1132,4 +1196,14 @@ out:
 	}
 
 	return ret;
+}
+
+void kbase_pm_cancel_pending_runtime_suspend(struct kbase_device *kbdev)
+{
+	struct kbase_csf_scheduler *const scheduler = &kbdev->csf.scheduler;
+
+	if (atomic_cmpxchg(&scheduler->pending_runtime_suspend_work, true, false) == true) {
+		kbdev->pm.runtime_suspend_result = -EBUSY;
+		wake_up_all(&kbdev->csf.event_wait);
+	}
 }

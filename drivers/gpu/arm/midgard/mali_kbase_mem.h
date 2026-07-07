@@ -1,7 +1,7 @@
 /* SPDX-License-Identifier: GPL-2.0 WITH Linux-syscall-note */
 /*
  *
- * (C) COPYRIGHT 2010-2024 ARM Limited. All rights reserved.
+ * (C) COPYRIGHT 2010-2026 ARM Limited. All rights reserved.
  *
  * This program is free software and is provided to you under the terms of the
  * GNU General Public License version 2 as published by the Free Software
@@ -189,6 +189,15 @@ static inline void kbase_process_page_usage_inc(struct kbase_context *kctx, int 
 
 #define KBASE_REG_PROTECTED (1ul << 19)
 
+/* Region belongs to a shrinker.
+ *
+ * This can either mean that it is part of the JIT/Ephemeral or tiler heap
+ * shrinker paths. Should be removed only after making sure that there are
+ * no references remaining to it in these paths, as it may cause the physical
+ * backing of the region to disappear during use.
+ */
+#define KBASE_REG_DONT_NEED (1ul << 20)
+
 /* Imported buffer is padded? */
 #define KBASE_REG_IMPORT_PAD (1ul << 21)
 
@@ -226,6 +235,9 @@ static inline void kbase_process_page_usage_inc(struct kbase_context *kctx, int 
  * otherwise it points to a u64 holding the lowest address of unused memory.
  */
 #define KBASE_REG_HEAP_INFO_IS_SIZE (1ul << 27)
+
+/* Allocation is actively used for JIT memory */
+#define KBASE_REG_ACTIVE_JIT_ALLOC (1ul << 28)
 
 /* This flag only applies to allocations in the EXEC_FIXED_VA and FIXED_VA
  * memory zones, and it determines whether they were created with a fixed
@@ -311,6 +323,8 @@ enum kbase_user_buf_state {
  *                 kbase_phy_alloc_mapping_put() pair should be used
  *                 around access to the kernel-side CPU mapping so that
  *                 mapping doesn't disappear whilst it is being accessed.
+ * @delegate_hook: List head to hook onto kbdev deferral control for
+ *                 deferred releases of certain imported buffer types.
  * @properties: Bitmask of properties, e.g. KBASE_MEM_PHY_ALLOC_LARGE.
  * @group_id: A memory group ID to be passed to a platform-specific
  *            memory group manager, if present.
@@ -329,6 +343,7 @@ struct kbase_mem_phy_alloc {
 	struct kbase_va_region *reg;
 	enum kbase_memory_type type;
 	struct kbase_vmap_struct *permanent_map;
+	struct list_head delegate_hook;
 	u8 properties;
 	u8 group_id;
 
@@ -361,6 +376,7 @@ struct kbase_mem_phy_alloc {
 			u32 current_mapping_usage_count;
 			struct mm_struct *mm;
 			dma_addr_t *dma_addrs;
+			struct kbase_device *kbdev;
 			enum kbase_user_buf_state state;
 		} user_buf;
 	} imported;
@@ -418,9 +434,10 @@ enum kbase_page_status {
 /**
  * struct kbase_page_metadata - Metadata for each page in kbase
  *
- * @data.mem_pool.kbdev:    Pointer to kbase device.
+ * @kbdev:                  Pointer to kbase device.
  * @dma_addr:               DMA address mapped to page.
  * @migrate_lock:           A spinlock to protect the private metadata.
+ * @cpu_map_lock:           A semaphore used to sync CPU map/unmap operations.
  * @data:                   Member in union valid based on @status.
  * @status:                 Status to keep track if page can be migrated at any
  *                          given moment. MSB will indicate if page is isolated.
@@ -433,22 +450,26 @@ enum kbase_page_status {
  * migration functionality as well as address for DMA mapping.
  */
 struct kbase_page_metadata {
+	struct kbase_device *kbdev;
 	dma_addr_t dma_addr;
 	spinlock_t migrate_lock;
+	struct semaphore cpu_map_lock;
 
 	union {
 		struct {
 			struct kbase_mem_pool *pool;
-			/* Pool could be terminated after page is isolated and therefore
-			 * won't be able to get reference to kbase device.
-			 */
-			struct kbase_device *kbdev;
 		} mem_pool;
 		struct {
 			struct kbase_va_region *reg;
 			struct kbase_mmu_table *mmut;
 			/* GPU virtual page frame number, in GPU_PAGE_SIZE units */
 			u64 vpfn;
+			/*
+			 * @kctx_id: Id of Kbase context the page belongs to.
+			 *           Set this field with the id when page is mapped.
+			 *           Otherwise set to RESERVED_CONTEXT_ID.
+			 */
+			u32 kctx_id;
 		} mapped;
 		struct {
 			struct kbase_mmu_table *mmut;
@@ -475,19 +496,34 @@ struct kbase_page_metadata {
 			 */
 			s8 num_allocated_sub_pages;
 #endif
+			/*
+			 * @kctx_id: Id of Kbase context the page belongs to.
+			 *           Set this field with the id when pt_page is mapped.
+			 *           Otherwise set to RESERVED_CONTEXT_ID.
+			 */
+			u32 kctx_id;
 		} pt_mapped;
-		struct {
-			struct kbase_device *kbdev;
-		} free_isolated;
-		struct {
-			struct kbase_device *kbdev;
-		} free_pt_isolated;
 	} data;
 
 	u8 status;
 	u8 vmap_count;
 	u8 group_id;
 };
+
+/**
+ * kbase_clear_page_metadata_kctx_id - Clear kctx_id in page metadata.
+ *
+ * @page_md:  Pointer to the page metadata
+ *
+ * kctx_id is set with kctx id when the page is assicoated with a kctx.
+ * When @page_md is newly allocated or its association with a kctx is gone
+ * clear kctx_id in metadata.
+ */
+static inline void kbase_clear_page_metadata_kctx_id(struct kbase_page_metadata *page_md)
+{
+	page_md->data.mapped.kctx_id = RESERVED_CONTEXT_ID;
+	page_md->data.pt_mapped.kctx_id = RESERVED_CONTEXT_ID;
+}
 
 /**
  * enum kbase_jit_report_flags - Flags for just-in-time memory allocation
@@ -609,7 +645,7 @@ static inline struct kbase_mem_phy_alloc *kbase_mem_phy_alloc_put(struct kbase_m
  * @nr_pages:        The size of the region in pages.
  * @initial_commit:  Initial commit, for aligning the start address and
  *                   correctly growing KBASE_REG_TILER_ALIGN_TOP regions.
- * @flags:           Flags
+ * @flags:           KBASE_REG flags
  * @extension:    Number of pages allocated on page fault.
  * @cpu_alloc: The physical memory we mmap to the CPU when mapping this region.
  * @gpu_alloc: The physical memory we mmap to the GPU when mapping this region.
@@ -645,7 +681,7 @@ struct kbase_va_region {
 	void *user_data;
 	size_t nr_pages;
 	size_t initial_commit;
-	base_mem_alloc_flags flags;
+	unsigned long flags;
 	size_t extension;
 	struct kbase_mem_phy_alloc *cpu_alloc;
 	struct kbase_mem_phy_alloc *gpu_alloc;
@@ -721,7 +757,7 @@ static inline bool kbase_is_region_invalid_or_free(struct kbase_va_region *reg)
  */
 static inline bool kbase_is_region_shrinkable(struct kbase_va_region *reg)
 {
-	return (reg->flags & BASEP_MEM_DONT_NEED) || (reg->flags & BASEP_MEM_ACTIVE_JIT_ALLOC);
+	return (reg->flags & KBASE_REG_DONT_NEED) || (reg->flags & KBASE_REG_ACTIVE_JIT_ALLOC);
 }
 
 void kbase_remove_va_region(struct kbase_device *kbdev, struct kbase_va_region *reg);
@@ -909,8 +945,12 @@ static inline struct kbase_mem_phy_alloc *kbase_alloc_create(struct kbase_contex
 	alloc->type = type;
 	alloc->group_id = group_id;
 
-	if (type == KBASE_MEM_TYPE_IMPORTED_USER_BUF)
+	if (type == KBASE_MEM_TYPE_IMPORTED_USER_BUF) {
 		alloc->imported.user_buf.dma_addrs = (void *)(alloc->pages + nr_pages);
+		alloc->imported.user_buf.kbdev = kctx->kbdev;
+	}
+
+	INIT_LIST_HEAD(&alloc->delegate_hook);
 
 	return alloc;
 }
@@ -931,6 +971,12 @@ static inline int kbase_reg_prepare_native(struct kbase_va_region *reg, struct k
 
 	reg->cpu_alloc->imported.native.kctx = kctx;
 	if (kbase_ctx_flag(kctx, KCTX_INFINITE_CACHE) && (reg->flags & KBASE_REG_CPU_CACHED)) {
+		if (WARN_ON_ONCE(kbase_is_page_migration_enabled())) {
+			kbase_mem_phy_alloc_put(reg->cpu_alloc);
+			reg->cpu_alloc = NULL;
+			return -EINVAL;
+		}
+
 		reg->gpu_alloc =
 			kbase_alloc_create(kctx, reg->nr_pages, KBASE_MEM_TYPE_NATIVE, group_id);
 		if (IS_ERR_OR_NULL(reg->gpu_alloc)) {
@@ -1117,6 +1163,17 @@ struct page *kbase_mem_pool_alloc_locked(struct kbase_mem_pool *pool);
  * kbase_mem_pool_free_locked() instead.
  */
 void kbase_mem_pool_free(struct kbase_mem_pool *pool, struct page *page, bool dirty);
+
+/**
+ * kbase_mem_pool_free_lite_defer - Same as kbase_mem_pool_free(), except the
+ *                                  handlling on defer restricted to only
+ *                                  adding the page insitu if required
+ * @pool:  Memory pool where page should be freed
+ * @page:  Page to free to the pool
+ * @dirty: Whether some of the page may be dirty in the cache.
+ *
+ */
+void kbase_mem_pool_free_lite_defer(struct kbase_mem_pool *pool, struct page *page, bool dirty);
 
 /**
  * kbase_mem_pool_free_locked - Free a page to memory pool
@@ -2530,6 +2587,32 @@ int kbase_mem_copy_to_pinned_user_pages(struct page **dest_pages, void *src_page
 					size_t offset);
 
 /**
+ * kbase_mem_pool_free_pages_from_deferred_list() - Free pages from deferred_pages_list
+ *
+ * @pool: Pointer to the memory pool.
+ * @from_defer_ctrl: Indicating the caller is defer_controller.
+ *
+ * This function frees pages from the deferred list. The destination of the pages
+ * depends on the pool capacity: firstly it tries to promote pages to the internal
+ * free_pages list, and then it releases the excess pages to kernel.
+ *
+ * The deferred pages shall be freed only if the derferral window is passed.
+ */
+void kbase_mem_pool_free_pages_from_deferred_list(struct kbase_mem_pool *pool,
+						  bool from_defer_ctrl);
+
+/**
+ * kbase_mem_pool_deferred_list_size() - get size of deferred page list
+ *
+ * @pool: Pointer to the memory pool.
+ *
+ * This function return number of pages stored in deferred pages list
+ *
+ * Return: size of deferred page list
+ */
+size_t kbase_mem_pool_deferred_list_size(struct kbase_mem_pool *pool);
+
+/**
  * kbase_mem_allow_alloc - Check if allocation of GPU memory is allowed
  * @kctx: Pointer to kbase context
  *
@@ -2593,5 +2676,27 @@ static inline base_mem_alloc_flags kbase_mem_group_id_set(int id)
 }
 
 bool kbase_is_large_pages_enabled(void);
+
+/**
+ * kbase_mem_is_pmode_deferral_required() - check if a GPU protm session is inflight
+ *                                          and actions have to be deferred
+ *
+ * @kbdev: Pointer to the device.
+ *
+ * If a protected mode session is currently in progress, it could be the case that
+ * some actions concerning memory pages need to be deferred, like for instance
+ * migrating pages or adding them to a memory pool.
+ * The function returns true if protected mode is active and page release deferral
+ * is required, otherwise return false.
+ *
+ * Return: true on deferral required, otherwise false.
+ */
+static inline bool kbase_mem_is_pmode_deferral_required(struct kbase_device *kbdev)
+{
+	struct kbase_csf_protm_mem_pages_defer_ctrl *ctrl = &kbdev->csf.scheduler.pages_defer_ctrl;
+
+	return (ctrl->do_defer &&
+		(atomic_read(&ctrl->protm_event_id) & CSF_SCHED_PROTM_EVENT_FLAGS_MASK));
+}
 
 #endif /* _KBASE_MEM_H_ */

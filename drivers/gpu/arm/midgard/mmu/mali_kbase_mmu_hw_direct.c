@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0 WITH Linux-syscall-note
 /*
  *
- * (C) COPYRIGHT 2014-2024 ARM Limited. All rights reserved.
+ * (C) COPYRIGHT 2014-2025 ARM Limited. All rights reserved.
  *
  * This program is free software and is provided to you under the terms of the
  * GNU General Public License version 2 as published by the Free Software
@@ -179,8 +179,8 @@ static int wait_ready(struct kbase_device *kbdev, unsigned int as_nr)
 		"AS_ACTIVE bit stuck for as %u. Might be caused by unstable GPU clk/pwr or faulty system",
 		as_nr);
 	kbdev->mmu_unresponsive = true;
-	if (kbase_prepare_to_reset_gpu_locked(kbdev, RESET_FLAGS_HWC_UNRECOVERABLE_ERROR))
-		kbase_reset_gpu_locked(kbdev);
+	if (kbase_prepare_to_reset_gpu(kbdev, RESET_FLAGS_HWC_UNRECOVERABLE_ERROR))
+		kbase_reset_gpu(kbdev);
 
 	return -ETIMEDOUT;
 }
@@ -219,8 +219,8 @@ static int wait_l2_power_trans_complete(struct kbase_device *kbdev)
 	if (err) {
 		dev_warn(kbdev->dev, "L2_PWRTRANS %016llx set for too long",
 			 kbase_reg_read64(kbdev, GPU_CONTROL_ENUM(L2_PWRTRANS)));
-		if (kbase_prepare_to_reset_gpu_locked(kbdev, RESET_FLAGS_NONE))
-			kbase_reset_gpu_locked(kbdev);
+		if (kbase_prepare_to_reset_gpu(kbdev, RESET_FLAGS_NONE))
+			kbase_reset_gpu(kbdev);
 	}
 
 	return err;
@@ -296,9 +296,8 @@ static int apply_hw_issue_GPU2019_3901_wa(struct kbase_device *kbdev, u32 *mmu_c
 
 		ret = wait_cores_power_trans_complete(kbdev);
 		if (unlikely(ret)) {
-			if (kbase_prepare_to_reset_gpu_locked(kbdev,
-							      RESET_FLAGS_HWC_UNRECOVERABLE_ERROR))
-				kbase_reset_gpu_locked(kbdev);
+			if (kbase_prepare_to_reset_gpu(kbdev, RESET_FLAGS_HWC_UNRECOVERABLE_ERROR))
+				kbase_reset_gpu(kbdev);
 			return ret;
 		}
 
@@ -446,6 +445,7 @@ int kbase_mmu_hw_do_lock(struct kbase_device *kbdev, struct kbase_as *as,
 {
 	lockdep_assert_held(&kbdev->hwaccess_lock);
 
+
 	return mmu_hw_do_lock(kbdev, as, op_param);
 }
 
@@ -456,7 +456,6 @@ int kbase_mmu_hw_do_unlock_no_addr(struct kbase_device *kbdev, struct kbase_as *
 
 	if (WARN_ON(kbdev == NULL) || WARN_ON(as == NULL))
 		return -EINVAL;
-
 
 	ret = write_cmd(kbdev, as->number, AS_COMMAND_COMMAND_UNLOCK);
 
@@ -483,7 +482,6 @@ int kbase_mmu_hw_do_unlock(struct kbase_device *kbdev, struct kbase_as *as,
 
 	if (WARN_ON(kbdev == NULL) || WARN_ON(as == NULL))
 		return -EINVAL;
-
 
 	ret = mmu_hw_set_lock_addr(kbdev, as->number, &lock_addr, op_param);
 
@@ -578,8 +576,6 @@ int kbase_mmu_hw_do_flush_on_gpu_ctrl(struct kbase_device *kbdev, struct kbase_a
 
 	if (flush_op == KBASE_MMU_OP_FLUSH_PT)
 		gpu_cmd = GPU_COMMAND_CACHE_CLN_INV_L2;
-
-
 	/* 1. Issue MMU_AS_CONTROL.COMMAND.LOCK operation. */
 	ret = mmu_hw_do_lock(kbdev, as, op_param);
 	if (ret)
@@ -608,6 +604,8 @@ void kbase_mmu_hw_clear_fault(struct kbase_device *kbdev, struct kbase_as *as,
 	u32 pf_bf_mask;
 
 	CSTD_UNUSED(type);
+
+	WARN_ON_ONCE(!mmu_register_updateable(kbdev));
 
 	spin_lock_irqsave(&kbdev->mmu_mask_change, flags);
 
@@ -640,6 +638,8 @@ void kbase_mmu_hw_enable_fault(struct kbase_device *kbdev, struct kbase_as *as,
 	u32 irq_mask;
 
 	CSTD_UNUSED(type);
+
+	WARN_ON_ONCE(!mmu_register_updateable(kbdev));
 
 	/* Enable the page fault IRQ
 	 * (and bus fault IRQ as well in case one occurred)

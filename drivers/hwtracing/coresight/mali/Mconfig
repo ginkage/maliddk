@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: GPL-2.0 WITH Linux-syscall-note
 #
-# (C) COPYRIGHT 2022-2023 ARM Limited. All rights reserved.
+# (C) COPYRIGHT 2022-2025 ARM Limited. All rights reserved.
 #
 # This program is free software and is provided to you under the terms of the
 # GNU General Public License version 2 as published by the Free Software
@@ -23,6 +23,7 @@ config CORESIGHT_MALI_SOURCES_ETM
 	depends on MALI_CORESIGHT
 	bool "Enable CoreSight Mali Sources ETM module"
 	default y
+	tag ARM_INTERNAL
 	help
 	  This option will build coresight ETM source driver,
 	  that is used for configuring, enabling and disabling
@@ -32,6 +33,7 @@ config CORESIGHT_MALI_SOURCES_ITM
 	depends on MALI_CORESIGHT
 	bool "Enable CoreSight Mali Sources ITM module"
 	default y
+	tag ARM_INTERNAL
 	help
 	  This option will build coresight ITM source driver,
 	  that is used for configuring, enabling and disabling
@@ -41,6 +43,7 @@ config CORESIGHT_MALI_SOURCES_ELA
 	depends on MALI_CORESIGHT
 	bool "Enable CoreSight Mali Sources ELA module"
 	default y
+	tag ARM_INTERNAL
 	help
 	  This option will build coresight ELA source driver,
 	  that is used for configuring, enabling and disabling

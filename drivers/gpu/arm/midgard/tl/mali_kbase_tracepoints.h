@@ -1,7 +1,7 @@
 /* SPDX-License-Identifier: GPL-2.0 WITH Linux-syscall-note */
 /*
  *
- * (C) COPYRIGHT 2010-2025 ARM Limited. All rights reserved.
+ * (C) COPYRIGHT 2010-2026 ARM Limited. All rights reserved.
  *
  * This program is free software and is provided to you under the terms of the
  * GNU General Public License version 2 as published by the Free Software
@@ -308,78 +308,17 @@ void __kbase_tlstream_jd_tiler_heap_chunk_alloc(
 	u64 chunk_va
 );
 
-void __kbase_tlstream_tl_js_sched_start(
+void __kbase_tlstream_jd_csf_heap_context_alloc(
 	struct kbase_tlstream *stream,
-	u32 dummy
+	u32 ctx_nr,
+	u64 context_va,
+	u64 context_size
 );
 
-void __kbase_tlstream_tl_js_sched_end(
+void __kbase_tlstream_jd_csf_heap_context_free(
 	struct kbase_tlstream *stream,
-	u32 dummy
-);
-
-void __kbase_tlstream_tl_jd_submit_atom_start(
-	struct kbase_tlstream *stream,
-	const void *atom
-);
-
-void __kbase_tlstream_tl_jd_submit_atom_end(
-	struct kbase_tlstream *stream,
-	const void *atom
-);
-
-void __kbase_tlstream_tl_jd_done_no_lock_start(
-	struct kbase_tlstream *stream,
-	const void *atom
-);
-
-void __kbase_tlstream_tl_jd_done_no_lock_end(
-	struct kbase_tlstream *stream,
-	const void *atom
-);
-
-void __kbase_tlstream_tl_jd_done_start(
-	struct kbase_tlstream *stream,
-	const void *atom
-);
-
-void __kbase_tlstream_tl_jd_done_end(
-	struct kbase_tlstream *stream,
-	const void *atom
-);
-
-void __kbase_tlstream_tl_jd_atom_complete(
-	struct kbase_tlstream *stream,
-	const void *atom
-);
-
-void __kbase_tlstream_tl_run_atom_start(
-	struct kbase_tlstream *stream,
-	const void *atom,
-	u32 atom_nr
-);
-
-void __kbase_tlstream_tl_run_atom_end(
-	struct kbase_tlstream *stream,
-	const void *atom,
-	u32 atom_nr
-);
-
-void __kbase_tlstream_tl_attrib_atom_priority(
-	struct kbase_tlstream *stream,
-	const void *atom,
-	u32 prio
-);
-
-void __kbase_tlstream_tl_attrib_atom_state(
-	struct kbase_tlstream *stream,
-	const void *atom,
-	u32 state
-);
-
-void __kbase_tlstream_tl_attrib_atom_prioritized(
-	struct kbase_tlstream *stream,
-	const void *atom
+	u32 ctx_nr,
+	u64 context_va
 );
 
 void __kbase_tlstream_jd_as_info(
@@ -399,7 +338,7 @@ void __kbase_tlstream_tl_kbase_new_device(
 	u32 kbase_device_sb_entry_count,
 	u32 kbase_device_has_cross_stream_sync,
 	u32 kbase_device_supports_gpu_sleep,
-	u32 kbase_device_has_neural_engine
+	u32 kbase_device_has_neural_accelerator
 );
 
 void __kbase_tlstream_tl_kbase_gpucmdqueue_kick(
@@ -755,6 +694,146 @@ void __kbase_tlstream_tl_kbase_device_shader_core_state(
 	u64 new_state
 );
 
+void __kbase_tlstream_jit_alloc(
+	struct kbase_tlstream *stream,
+	u32 kernel_ctx_id,
+	u64 virtual_address,
+	u64 va_pages,
+	u64 commit_pages
+);
+
+void __kbase_tlstream_jit_grow_on_fault(
+	struct kbase_tlstream *stream,
+	u32 kernel_ctx_id,
+	u64 start_va,
+	u64 fault_va,
+	u64 new_pages
+);
+
+void __kbase_tlstream_jit_free(
+	struct kbase_tlstream *stream,
+	u32 kernel_ctx_id,
+	u64 virtual_address,
+	u64 va_pages,
+	u64 commit_pages
+);
+
+void __kbase_tlstream_tiler_heap_init(
+	struct kbase_tlstream *stream,
+	u32 kernel_ctx_id,
+	const void *heap,
+	u64 heap_id,
+	u64 chunk_size
+);
+
+void __kbase_tlstream_tiler_heap_term(
+	struct kbase_tlstream *stream,
+	u32 kernel_ctx_id,
+	const void *heap
+);
+
+void __kbase_tlstream_tiler_heap_chunk_alloc(
+	struct kbase_tlstream *stream,
+	u32 kernel_ctx_id,
+	const void *heap,
+	u64 chunk
+);
+
+void __kbase_tlstream_tiler_heap_chunk_free(
+	struct kbase_tlstream *stream,
+	u32 kernel_ctx_id,
+	const void *heap,
+	u64 chunk
+);
+
+void __kbase_tlstream_tiler_heap_context_alloc(
+	struct kbase_tlstream *stream,
+	u32 kernel_ctx_id,
+	const void *heap,
+	u64 heap_ctx,
+	u64 heap_ctx_page_count
+);
+
+void __kbase_tlstream_tiler_heap_context_free(
+	struct kbase_tlstream *stream,
+	u32 kernel_ctx_id,
+	const void *heap
+);
+
+void __kbase_tlstream_phy_pages_alloc(
+	struct kbase_tlstream *stream,
+	u32 kernel_ctx_id,
+	u64 pages,
+	u64 new_total_pages
+);
+
+void __kbase_tlstream_phy_pages_free(
+	struct kbase_tlstream *stream,
+	u32 kernel_ctx_id,
+	u64 pages,
+	u64 new_total_pages
+);
+
+void __kbase_tlstream_region_alloc(
+	struct kbase_tlstream *stream,
+	u32 kernel_ctx_id,
+	u64 va,
+	u64 size,
+	u64 initial_commit,
+	u64 extension,
+	u64 flags
+);
+
+void __kbase_tlstream_region_free(
+	struct kbase_tlstream *stream,
+	u32 kernel_ctx_id,
+	u64 va,
+	u64 size,
+	u64 committed_pages
+);
+
+void __kbase_tlstream_region_commit(
+	struct kbase_tlstream *stream,
+	u32 kernel_ctx_id,
+	u64 va,
+	u64 size,
+	u64 old_pages,
+	u64 new_pages
+);
+
+void __kbase_tlstream_region_grow_on_fault(
+	struct kbase_tlstream *stream,
+	u32 kernel_ctx_id,
+	u64 start_va,
+	u64 fault_va,
+	u64 size,
+	u64 old_pages,
+	u64 new_pages
+);
+
+void __kbase_tlstream_region_shrink(
+	struct kbase_tlstream *stream,
+	u32 kernel_ctx_id,
+	u64 va,
+	u64 size,
+	u64 old_pages,
+	u64 new_pages
+);
+
+void __kbase_tlstream_region_evictable_make(
+	struct kbase_tlstream *stream,
+	u32 kernel_ctx_id,
+	u64 va,
+	u64 size
+);
+
+void __kbase_tlstream_region_evictable_unmake(
+	struct kbase_tlstream *stream,
+	u32 kernel_ctx_id,
+	u64 va,
+	u64 size
+);
+
 void __kbase_tlstream_tl_kbase_csffw_fw_disabling(
 	struct kbase_tlstream *stream,
 	u64 csffw_cycle
@@ -815,7 +894,8 @@ void __kbase_tlstream_aux_tiler_heap_stats(
 	u32 chunk_size,
 	u32 chunk_count,
 	u32 target_in_flight,
-	u32 nr_in_flight
+	u32 nr_in_flight,
+	u64 buf_desc_va
 );
 
 void __kbase_tlstream_aux_event_job_slot(
@@ -845,15 +925,6 @@ void __kbase_tlstream_aux_mmu_command(
 	u32 mmu_lock_page_num
 );
 
-void __kbase_tlstream_aux_protected_leave_start(
-	struct kbase_tlstream *stream,
-	const void *gpu
-);
-
-void __kbase_tlstream_aux_protected_leave_end(
-	struct kbase_tlstream *stream,
-	const void *gpu
-);
 
 struct kbase_tlstream;
 
@@ -1678,280 +1749,49 @@ struct kbase_tlstream;
 	} while (0)
 
 /**
- * KBASE_TLSTREAM_TL_JS_SCHED_START - Scheduling starts
+ * KBASE_TLSTREAM_JD_CSF_HEAP_CONTEXT_ALLOC - CSF Heap Context Allocation
  *
  * @kbdev: Kbase device
- * @dummy: dummy argument
+ * @ctx_nr: Kernel context number
+ * @context_va: Virtual start address of the CSF heap context
+ * @context_size: The size of the CSF heap context in bytes
  */
-#define KBASE_TLSTREAM_TL_JS_SCHED_START(	\
+#define KBASE_TLSTREAM_JD_CSF_HEAP_CONTEXT_ALLOC(	\
 	kbdev,	\
-	dummy	\
+	ctx_nr,	\
+	context_va,	\
+	context_size	\
 	)	\
 	do {	\
 		u32 enabled = (u32)atomic_read(&kbdev->timeline_flags);	\
 		if (enabled & TLSTREAM_ENABLED)	\
-			__kbase_tlstream_tl_js_sched_start(	\
+			__kbase_tlstream_jd_csf_heap_context_alloc(	\
 				__TL_DISPATCH_STREAM(kbdev, obj),	\
-				dummy	\
+				ctx_nr,	\
+				context_va,	\
+				context_size	\
 				);	\
 	} while (0)
 
 /**
- * KBASE_TLSTREAM_TL_JS_SCHED_END - Scheduling ends
+ * KBASE_TLSTREAM_JD_CSF_HEAP_CONTEXT_FREE - CSF Heap Context Free
  *
  * @kbdev: Kbase device
- * @dummy: dummy argument
+ * @ctx_nr: Kernel context number
+ * @context_va: Virtual start address of the CSF heap context
  */
-#define KBASE_TLSTREAM_TL_JS_SCHED_END(	\
+#define KBASE_TLSTREAM_JD_CSF_HEAP_CONTEXT_FREE(	\
 	kbdev,	\
-	dummy	\
+	ctx_nr,	\
+	context_va	\
 	)	\
 	do {	\
 		u32 enabled = (u32)atomic_read(&kbdev->timeline_flags);	\
 		if (enabled & TLSTREAM_ENABLED)	\
-			__kbase_tlstream_tl_js_sched_end(	\
+			__kbase_tlstream_jd_csf_heap_context_free(	\
 				__TL_DISPATCH_STREAM(kbdev, obj),	\
-				dummy	\
-				);	\
-	} while (0)
-
-/**
- * KBASE_TLSTREAM_TL_JD_SUBMIT_ATOM_START - Submitting an atom starts
- *
- * @kbdev: Kbase device
- * @atom: Atom identifier
- */
-#define KBASE_TLSTREAM_TL_JD_SUBMIT_ATOM_START(	\
-	kbdev,	\
-	atom	\
-	)	\
-	do {	\
-		u32 enabled = (u32)atomic_read(&kbdev->timeline_flags);	\
-		if (enabled & TLSTREAM_ENABLED)	\
-			__kbase_tlstream_tl_jd_submit_atom_start(	\
-				__TL_DISPATCH_STREAM(kbdev, obj),	\
-				atom	\
-				);	\
-	} while (0)
-
-/**
- * KBASE_TLSTREAM_TL_JD_SUBMIT_ATOM_END - Submitting an atom ends
- *
- * @kbdev: Kbase device
- * @atom: Atom identifier
- */
-#define KBASE_TLSTREAM_TL_JD_SUBMIT_ATOM_END(	\
-	kbdev,	\
-	atom	\
-	)	\
-	do {	\
-		u32 enabled = (u32)atomic_read(&kbdev->timeline_flags);	\
-		if (enabled & TLSTREAM_ENABLED)	\
-			__kbase_tlstream_tl_jd_submit_atom_end(	\
-				__TL_DISPATCH_STREAM(kbdev, obj),	\
-				atom	\
-				);	\
-	} while (0)
-
-/**
- * KBASE_TLSTREAM_TL_JD_DONE_NO_LOCK_START - Within function kbase_jd_done_nolock
- *
- * @kbdev: Kbase device
- * @atom: Atom identifier
- */
-#define KBASE_TLSTREAM_TL_JD_DONE_NO_LOCK_START(	\
-	kbdev,	\
-	atom	\
-	)	\
-	do {	\
-		u32 enabled = (u32)atomic_read(&kbdev->timeline_flags);	\
-		if (enabled & TLSTREAM_ENABLED)	\
-			__kbase_tlstream_tl_jd_done_no_lock_start(	\
-				__TL_DISPATCH_STREAM(kbdev, obj),	\
-				atom	\
-				);	\
-	} while (0)
-
-/**
- * KBASE_TLSTREAM_TL_JD_DONE_NO_LOCK_END - Within function kbase_jd_done_nolock - end
- *
- * @kbdev: Kbase device
- * @atom: Atom identifier
- */
-#define KBASE_TLSTREAM_TL_JD_DONE_NO_LOCK_END(	\
-	kbdev,	\
-	atom	\
-	)	\
-	do {	\
-		u32 enabled = (u32)atomic_read(&kbdev->timeline_flags);	\
-		if (enabled & TLSTREAM_ENABLED)	\
-			__kbase_tlstream_tl_jd_done_no_lock_end(	\
-				__TL_DISPATCH_STREAM(kbdev, obj),	\
-				atom	\
-				);	\
-	} while (0)
-
-/**
- * KBASE_TLSTREAM_TL_JD_DONE_START - Start of kbase_jd_done
- *
- * @kbdev: Kbase device
- * @atom: Atom identifier
- */
-#define KBASE_TLSTREAM_TL_JD_DONE_START(	\
-	kbdev,	\
-	atom	\
-	)	\
-	do {	\
-		u32 enabled = (u32)atomic_read(&kbdev->timeline_flags);	\
-		if (enabled & TLSTREAM_ENABLED)	\
-			__kbase_tlstream_tl_jd_done_start(	\
-				__TL_DISPATCH_STREAM(kbdev, obj),	\
-				atom	\
-				);	\
-	} while (0)
-
-/**
- * KBASE_TLSTREAM_TL_JD_DONE_END - End of kbase_jd_done
- *
- * @kbdev: Kbase device
- * @atom: Atom identifier
- */
-#define KBASE_TLSTREAM_TL_JD_DONE_END(	\
-	kbdev,	\
-	atom	\
-	)	\
-	do {	\
-		u32 enabled = (u32)atomic_read(&kbdev->timeline_flags);	\
-		if (enabled & TLSTREAM_ENABLED)	\
-			__kbase_tlstream_tl_jd_done_end(	\
-				__TL_DISPATCH_STREAM(kbdev, obj),	\
-				atom	\
-				);	\
-	} while (0)
-
-/**
- * KBASE_TLSTREAM_TL_JD_ATOM_COMPLETE - Atom marked complete
- *
- * @kbdev: Kbase device
- * @atom: Atom identifier
- */
-#define KBASE_TLSTREAM_TL_JD_ATOM_COMPLETE(	\
-	kbdev,	\
-	atom	\
-	)	\
-	do {	\
-		u32 enabled = (u32)atomic_read(&kbdev->timeline_flags);	\
-		if (enabled & TLSTREAM_ENABLED)	\
-			__kbase_tlstream_tl_jd_atom_complete(	\
-				__TL_DISPATCH_STREAM(kbdev, obj),	\
-				atom	\
-				);	\
-	} while (0)
-
-/**
- * KBASE_TLSTREAM_TL_RUN_ATOM_START - Running of atom starts
- *
- * @kbdev: Kbase device
- * @atom: Atom identifier
- * @atom_nr: Sequential number of an atom
- */
-#define KBASE_TLSTREAM_TL_RUN_ATOM_START(	\
-	kbdev,	\
-	atom,	\
-	atom_nr	\
-	)	\
-	do {	\
-		u32 enabled = (u32)atomic_read(&kbdev->timeline_flags);	\
-		if (enabled & TLSTREAM_ENABLED)	\
-			__kbase_tlstream_tl_run_atom_start(	\
-				__TL_DISPATCH_STREAM(kbdev, obj),	\
-				atom,	\
-				atom_nr	\
-				);	\
-	} while (0)
-
-/**
- * KBASE_TLSTREAM_TL_RUN_ATOM_END - Running of atom ends
- *
- * @kbdev: Kbase device
- * @atom: Atom identifier
- * @atom_nr: Sequential number of an atom
- */
-#define KBASE_TLSTREAM_TL_RUN_ATOM_END(	\
-	kbdev,	\
-	atom,	\
-	atom_nr	\
-	)	\
-	do {	\
-		u32 enabled = (u32)atomic_read(&kbdev->timeline_flags);	\
-		if (enabled & TLSTREAM_ENABLED)	\
-			__kbase_tlstream_tl_run_atom_end(	\
-				__TL_DISPATCH_STREAM(kbdev, obj),	\
-				atom,	\
-				atom_nr	\
-				);	\
-	} while (0)
-
-/**
- * KBASE_TLSTREAM_TL_ATTRIB_ATOM_PRIORITY - atom priority
- *
- * @kbdev: Kbase device
- * @atom: Atom identifier
- * @prio: Atom priority
- */
-#define KBASE_TLSTREAM_TL_ATTRIB_ATOM_PRIORITY(	\
-	kbdev,	\
-	atom,	\
-	prio	\
-	)	\
-	do {	\
-		u32 enabled = (u32)atomic_read(&kbdev->timeline_flags);	\
-		if (enabled & BASE_TLSTREAM_ENABLE_LATENCY_TRACEPOINTS)	\
-			__kbase_tlstream_tl_attrib_atom_priority(	\
-				__TL_DISPATCH_STREAM(kbdev, obj),	\
-				atom,	\
-				prio	\
-				);	\
-	} while (0)
-
-/**
- * KBASE_TLSTREAM_TL_ATTRIB_ATOM_STATE - atom state
- *
- * @kbdev: Kbase device
- * @atom: Atom identifier
- * @state: Atom state
- */
-#define KBASE_TLSTREAM_TL_ATTRIB_ATOM_STATE(	\
-	kbdev,	\
-	atom,	\
-	state	\
-	)	\
-	do {	\
-		u32 enabled = (u32)atomic_read(&kbdev->timeline_flags);	\
-		if (enabled & BASE_TLSTREAM_ENABLE_LATENCY_TRACEPOINTS)	\
-			__kbase_tlstream_tl_attrib_atom_state(	\
-				__TL_DISPATCH_STREAM(kbdev, obj),	\
-				atom,	\
-				state	\
-				);	\
-	} while (0)
-
-/**
- * KBASE_TLSTREAM_TL_ATTRIB_ATOM_PRIORITIZED - atom caused priority change
- *
- * @kbdev: Kbase device
- * @atom: Atom identifier
- */
-#define KBASE_TLSTREAM_TL_ATTRIB_ATOM_PRIORITIZED(	\
-	kbdev,	\
-	atom	\
-	)	\
-	do {	\
-		u32 enabled = (u32)atomic_read(&kbdev->timeline_flags);	\
-		if (enabled & BASE_TLSTREAM_ENABLE_LATENCY_TRACEPOINTS)	\
-			__kbase_tlstream_tl_attrib_atom_prioritized(	\
-				__TL_DISPATCH_STREAM(kbdev, obj),	\
-				atom	\
+				ctx_nr,	\
+				context_va	\
 				);	\
 	} while (0)
 
@@ -1994,7 +1834,7 @@ struct kbase_tlstream;
  * @kbase_device_sb_entry_count: The number of entries each scoreboard set in the physical hardware has available
  * @kbase_device_has_cross_stream_sync: Whether cross-stream synchronization is supported
  * @kbase_device_supports_gpu_sleep: Whether GPU sleep is supported
- * @kbase_device_has_neural_engine: Whether neural engine is supported
+ * @kbase_device_has_neural_accelerator: Whether neural accelerator is supported
  */
 #define KBASE_TLSTREAM_TL_KBASE_NEW_DEVICE(	\
 	kbdev,	\
@@ -2005,7 +1845,7 @@ struct kbase_tlstream;
 	kbase_device_sb_entry_count,	\
 	kbase_device_has_cross_stream_sync,	\
 	kbase_device_supports_gpu_sleep,	\
-	kbase_device_has_neural_engine	\
+	kbase_device_has_neural_accelerator	\
 	)	\
 	do {	\
 		u32 enabled = (u32)atomic_read(&kbdev->timeline_flags);	\
@@ -2019,7 +1859,7 @@ struct kbase_tlstream;
 				kbase_device_sb_entry_count,	\
 				kbase_device_has_cross_stream_sync,	\
 				kbase_device_supports_gpu_sleep,	\
-				kbase_device_has_neural_engine	\
+				kbase_device_has_neural_accelerator	\
 				);	\
 	} while (0)
 
@@ -3315,6 +3155,498 @@ struct kbase_tlstream;
 	} while (0)
 
 /**
+ * KBASE_TLSTREAM_JIT_ALLOC - KBase JIT allocation
+ *
+ * @kbdev: Kbase device
+ * @kernel_ctx_id: Unique ID for the KBase Context
+ * @virtual_address: Virtual address of JIT allocated region
+ * @va_pages: Number of pages in the allocated virtual address region
+ * @commit_pages: Number of committed pages in the allocated virtual address region
+ */
+#define KBASE_TLSTREAM_JIT_ALLOC(	\
+	kbdev,	\
+	kernel_ctx_id,	\
+	virtual_address,	\
+	va_pages,	\
+	commit_pages	\
+	)	\
+	do {	\
+		u32 enabled = (u32)atomic_read(&kbdev->timeline_flags);	\
+		if (enabled & BASE_TLSTREAM_ENABLE_CSF_TRACEPOINTS)	\
+			__kbase_tlstream_jit_alloc(	\
+				__TL_DISPATCH_STREAM(kbdev, obj),	\
+				kernel_ctx_id,	\
+				virtual_address,	\
+				va_pages,	\
+				commit_pages	\
+				);	\
+	} while (0)
+
+/**
+ * KBASE_TLSTREAM_JIT_GROW_ON_FAULT - KBase JIT growing on fault
+ *
+ * @kbdev: Kbase device
+ * @kernel_ctx_id: Unique ID for the KBase Context
+ * @start_va: Starting virtual address of the region
+ * @fault_va: Faulting virtual address in the region
+ * @new_pages: New page count
+ */
+#define KBASE_TLSTREAM_JIT_GROW_ON_FAULT(	\
+	kbdev,	\
+	kernel_ctx_id,	\
+	start_va,	\
+	fault_va,	\
+	new_pages	\
+	)	\
+	do {	\
+		u32 enabled = (u32)atomic_read(&kbdev->timeline_flags);	\
+		if (enabled & BASE_TLSTREAM_ENABLE_CSF_TRACEPOINTS)	\
+			__kbase_tlstream_jit_grow_on_fault(	\
+				__TL_DISPATCH_STREAM(kbdev, obj),	\
+				kernel_ctx_id,	\
+				start_va,	\
+				fault_va,	\
+				new_pages	\
+				);	\
+	} while (0)
+
+/**
+ * KBASE_TLSTREAM_JIT_FREE - KBase JIT free
+ *
+ * @kbdev: Kbase device
+ * @kernel_ctx_id: Unique ID for the KBase Context
+ * @virtual_address: Virtual address of the freed JIT allocation
+ * @va_pages: Number of pages in the allocated virtual address regions
+ * @commit_pages: Number of committed pages in the allocated virtual address region
+ */
+#define KBASE_TLSTREAM_JIT_FREE(	\
+	kbdev,	\
+	kernel_ctx_id,	\
+	virtual_address,	\
+	va_pages,	\
+	commit_pages	\
+	)	\
+	do {	\
+		u32 enabled = (u32)atomic_read(&kbdev->timeline_flags);	\
+		if (enabled & BASE_TLSTREAM_ENABLE_CSF_TRACEPOINTS)	\
+			__kbase_tlstream_jit_free(	\
+				__TL_DISPATCH_STREAM(kbdev, obj),	\
+				kernel_ctx_id,	\
+				virtual_address,	\
+				va_pages,	\
+				commit_pages	\
+				);	\
+	} while (0)
+
+/**
+ * KBASE_TLSTREAM_TILER_HEAP_INIT - KBase initialization of a Tiler Heap
+ *
+ * @kbdev: Kbase device
+ * @kernel_ctx_id: Unique ID for the KBase Context
+ * @heap: Tiler Heap
+ * @heap_id: Unique ID used to represent a Tiler Heap
+ * @chunk_size: Size in bytes of a Tiler Heap chunk
+ */
+#define KBASE_TLSTREAM_TILER_HEAP_INIT(	\
+	kbdev,	\
+	kernel_ctx_id,	\
+	heap,	\
+	heap_id,	\
+	chunk_size	\
+	)	\
+	do {	\
+		u32 enabled = (u32)atomic_read(&kbdev->timeline_flags);	\
+		if (enabled & BASE_TLSTREAM_ENABLE_CSF_TRACEPOINTS)	\
+			__kbase_tlstream_tiler_heap_init(	\
+				__TL_DISPATCH_STREAM(kbdev, obj),	\
+				kernel_ctx_id,	\
+				heap,	\
+				heap_id,	\
+				chunk_size	\
+				);	\
+	} while (0)
+
+/**
+ * KBASE_TLSTREAM_TILER_HEAP_TERM - KBase initialization of a Tiler Heap
+ *
+ * @kbdev: Kbase device
+ * @kernel_ctx_id: Unique ID for the KBase Context
+ * @heap: Tiler Heap
+ */
+#define KBASE_TLSTREAM_TILER_HEAP_TERM(	\
+	kbdev,	\
+	kernel_ctx_id,	\
+	heap	\
+	)	\
+	do {	\
+		u32 enabled = (u32)atomic_read(&kbdev->timeline_flags);	\
+		if (enabled & BASE_TLSTREAM_ENABLE_CSF_TRACEPOINTS)	\
+			__kbase_tlstream_tiler_heap_term(	\
+				__TL_DISPATCH_STREAM(kbdev, obj),	\
+				kernel_ctx_id,	\
+				heap	\
+				);	\
+	} while (0)
+
+/**
+ * KBASE_TLSTREAM_TILER_HEAP_CHUNK_ALLOC - KBase Tiler Heap chunk allocation
+ *
+ * @kbdev: Kbase device
+ * @kernel_ctx_id: Unique ID for the KBase Context
+ * @heap: Tiler Heap
+ * @chunk: Allocated Tiler Heap chunk
+ */
+#define KBASE_TLSTREAM_TILER_HEAP_CHUNK_ALLOC(	\
+	kbdev,	\
+	kernel_ctx_id,	\
+	heap,	\
+	chunk	\
+	)	\
+	do {	\
+		u32 enabled = (u32)atomic_read(&kbdev->timeline_flags);	\
+		if (enabled & BASE_TLSTREAM_ENABLE_CSF_TRACEPOINTS)	\
+			__kbase_tlstream_tiler_heap_chunk_alloc(	\
+				__TL_DISPATCH_STREAM(kbdev, obj),	\
+				kernel_ctx_id,	\
+				heap,	\
+				chunk	\
+				);	\
+	} while (0)
+
+/**
+ * KBASE_TLSTREAM_TILER_HEAP_CHUNK_FREE - KBase Tiler Heap chunk free
+ *
+ * @kbdev: Kbase device
+ * @kernel_ctx_id: Unique ID for the KBase Context
+ * @heap: Tiler Heap
+ * @chunk: Freed Tiler Heap chunk
+ */
+#define KBASE_TLSTREAM_TILER_HEAP_CHUNK_FREE(	\
+	kbdev,	\
+	kernel_ctx_id,	\
+	heap,	\
+	chunk	\
+	)	\
+	do {	\
+		u32 enabled = (u32)atomic_read(&kbdev->timeline_flags);	\
+		if (enabled & BASE_TLSTREAM_ENABLE_CSF_TRACEPOINTS)	\
+			__kbase_tlstream_tiler_heap_chunk_free(	\
+				__TL_DISPATCH_STREAM(kbdev, obj),	\
+				kernel_ctx_id,	\
+				heap,	\
+				chunk	\
+				);	\
+	} while (0)
+
+/**
+ * KBASE_TLSTREAM_TILER_HEAP_CONTEXT_ALLOC - KBase Tiler Heap context allocation
+ *
+ * @kbdev: Kbase device
+ * @kernel_ctx_id: Unique ID for the KBase Context
+ * @heap: Tiler Heap
+ * @heap_ctx: Tiler Heap context
+ * @heap_ctx_page_count: Size in pages of Tiler Heap context
+ */
+#define KBASE_TLSTREAM_TILER_HEAP_CONTEXT_ALLOC(	\
+	kbdev,	\
+	kernel_ctx_id,	\
+	heap,	\
+	heap_ctx,	\
+	heap_ctx_page_count	\
+	)	\
+	do {	\
+		u32 enabled = (u32)atomic_read(&kbdev->timeline_flags);	\
+		if (enabled & BASE_TLSTREAM_ENABLE_CSF_TRACEPOINTS)	\
+			__kbase_tlstream_tiler_heap_context_alloc(	\
+				__TL_DISPATCH_STREAM(kbdev, obj),	\
+				kernel_ctx_id,	\
+				heap,	\
+				heap_ctx,	\
+				heap_ctx_page_count	\
+				);	\
+	} while (0)
+
+/**
+ * KBASE_TLSTREAM_TILER_HEAP_CONTEXT_FREE - KBase Tiler Heap context free
+ *
+ * @kbdev: Kbase device
+ * @kernel_ctx_id: Unique ID for the KBase Context
+ * @heap: Tiler Heap
+ */
+#define KBASE_TLSTREAM_TILER_HEAP_CONTEXT_FREE(	\
+	kbdev,	\
+	kernel_ctx_id,	\
+	heap	\
+	)	\
+	do {	\
+		u32 enabled = (u32)atomic_read(&kbdev->timeline_flags);	\
+		if (enabled & BASE_TLSTREAM_ENABLE_CSF_TRACEPOINTS)	\
+			__kbase_tlstream_tiler_heap_context_free(	\
+				__TL_DISPATCH_STREAM(kbdev, obj),	\
+				kernel_ctx_id,	\
+				heap	\
+				);	\
+	} while (0)
+
+/**
+ * KBASE_TLSTREAM_PHY_PAGES_ALLOC - Increase total number of physical pages allocated.
+ *
+ * @kbdev: Kbase device
+ * @kernel_ctx_id: Unique ID for the KBase Context
+ * @pages: The number pages allocated.
+ * @new_total_pages: New total number of pages allocated.
+ */
+#define KBASE_TLSTREAM_PHY_PAGES_ALLOC(	\
+	kbdev,	\
+	kernel_ctx_id,	\
+	pages,	\
+	new_total_pages	\
+	)	\
+	do {	\
+		u32 enabled = (u32)atomic_read(&kbdev->timeline_flags);	\
+		if (enabled & BASE_TLSTREAM_ENABLE_CSF_TRACEPOINTS)	\
+			__kbase_tlstream_phy_pages_alloc(	\
+				__TL_DISPATCH_STREAM(kbdev, obj),	\
+				kernel_ctx_id,	\
+				pages,	\
+				new_total_pages	\
+				);	\
+	} while (0)
+
+/**
+ * KBASE_TLSTREAM_PHY_PAGES_FREE - Decrease total number of physical pages allocated.
+ *
+ * @kbdev: Kbase device
+ * @kernel_ctx_id: Unique ID for the KBase Context
+ * @pages: The number of pages freed.
+ * @new_total_pages: New total number of pages freed.
+ */
+#define KBASE_TLSTREAM_PHY_PAGES_FREE(	\
+	kbdev,	\
+	kernel_ctx_id,	\
+	pages,	\
+	new_total_pages	\
+	)	\
+	do {	\
+		u32 enabled = (u32)atomic_read(&kbdev->timeline_flags);	\
+		if (enabled & BASE_TLSTREAM_ENABLE_CSF_TRACEPOINTS)	\
+			__kbase_tlstream_phy_pages_free(	\
+				__TL_DISPATCH_STREAM(kbdev, obj),	\
+				kernel_ctx_id,	\
+				pages,	\
+				new_total_pages	\
+				);	\
+	} while (0)
+
+/**
+ * KBASE_TLSTREAM_REGION_ALLOC - Memory region allocated, backed by physical pages.
+ *
+ * @kbdev: Kbase device
+ * @kernel_ctx_id: Unique ID for the KBase Context
+ * @va: The VA of the memory region.
+ * @size: The size of the allocated region.
+ * @initial_commit: The number of physical pages to allocate up front.
+ * @extension: The number of extra pages to allocate on GPU fault to grow the region.
+ * @flags: The memory allocation flags.
+ */
+#define KBASE_TLSTREAM_REGION_ALLOC(	\
+	kbdev,	\
+	kernel_ctx_id,	\
+	va,	\
+	size,	\
+	initial_commit,	\
+	extension,	\
+	flags	\
+	)	\
+	do {	\
+		u32 enabled = (u32)atomic_read(&kbdev->timeline_flags);	\
+		if (enabled & BASE_TLSTREAM_ENABLE_CSF_TRACEPOINTS)	\
+			__kbase_tlstream_region_alloc(	\
+				__TL_DISPATCH_STREAM(kbdev, obj),	\
+				kernel_ctx_id,	\
+				va,	\
+				size,	\
+				initial_commit,	\
+				extension,	\
+				flags	\
+				);	\
+	} while (0)
+
+/**
+ * KBASE_TLSTREAM_REGION_FREE - Destroy memory region.
+ *
+ * @kbdev: Kbase device
+ * @kernel_ctx_id: Unique ID for the KBase Context
+ * @va: The VA of the memory region.
+ * @size: The size of the memory region.
+ * @committed_pages: Number of physical pages backing the memory region.
+ */
+#define KBASE_TLSTREAM_REGION_FREE(	\
+	kbdev,	\
+	kernel_ctx_id,	\
+	va,	\
+	size,	\
+	committed_pages	\
+	)	\
+	do {	\
+		u32 enabled = (u32)atomic_read(&kbdev->timeline_flags);	\
+		if (enabled & BASE_TLSTREAM_ENABLE_CSF_TRACEPOINTS)	\
+			__kbase_tlstream_region_free(	\
+				__TL_DISPATCH_STREAM(kbdev, obj),	\
+				kernel_ctx_id,	\
+				va,	\
+				size,	\
+				committed_pages	\
+				);	\
+	} while (0)
+
+/**
+ * KBASE_TLSTREAM_REGION_COMMIT - Extend region explicitly.
+ *
+ * @kbdev: Kbase device
+ * @kernel_ctx_id: Unique ID for the KBase Context
+ * @va: The VA of the memory region.
+ * @size: The size of the memory region.
+ * @old_pages: The number of physical pages the region was previously backed with.
+ * @new_pages: Number of physical pages to back the region with.
+ */
+#define KBASE_TLSTREAM_REGION_COMMIT(	\
+	kbdev,	\
+	kernel_ctx_id,	\
+	va,	\
+	size,	\
+	old_pages,	\
+	new_pages	\
+	)	\
+	do {	\
+		u32 enabled = (u32)atomic_read(&kbdev->timeline_flags);	\
+		if (enabled & BASE_TLSTREAM_ENABLE_CSF_TRACEPOINTS)	\
+			__kbase_tlstream_region_commit(	\
+				__TL_DISPATCH_STREAM(kbdev, obj),	\
+				kernel_ctx_id,	\
+				va,	\
+				size,	\
+				old_pages,	\
+				new_pages	\
+				);	\
+	} while (0)
+
+/**
+ * KBASE_TLSTREAM_REGION_GROW_ON_FAULT - Extend region on fault.
+ *
+ * @kbdev: Kbase device
+ * @kernel_ctx_id: Unique ID for the KBase Context
+ * @start_va: The start VA of the memory region.
+ * @fault_va: The faulting VA of the memory region.
+ * @size: The size of the memory region.
+ * @old_pages: Number of physical pages previously backing the region.
+ * @new_pages: New total number of physical pages backing the region.
+ */
+#define KBASE_TLSTREAM_REGION_GROW_ON_FAULT(	\
+	kbdev,	\
+	kernel_ctx_id,	\
+	start_va,	\
+	fault_va,	\
+	size,	\
+	old_pages,	\
+	new_pages	\
+	)	\
+	do {	\
+		u32 enabled = (u32)atomic_read(&kbdev->timeline_flags);	\
+		if (enabled & BASE_TLSTREAM_ENABLE_CSF_TRACEPOINTS)	\
+			__kbase_tlstream_region_grow_on_fault(	\
+				__TL_DISPATCH_STREAM(kbdev, obj),	\
+				kernel_ctx_id,	\
+				start_va,	\
+				fault_va,	\
+				size,	\
+				old_pages,	\
+				new_pages	\
+				);	\
+	} while (0)
+
+/**
+ * KBASE_TLSTREAM_REGION_SHRINK - Reduce region.
+ *
+ * @kbdev: Kbase device
+ * @kernel_ctx_id: Unique ID for the KBase Context
+ * @va: The VA of the memory region.
+ * @size: New size of the memory region.
+ * @old_pages: The number of physical pages previously backing the region.
+ * @new_pages: New number of physical pages backing the region.
+ */
+#define KBASE_TLSTREAM_REGION_SHRINK(	\
+	kbdev,	\
+	kernel_ctx_id,	\
+	va,	\
+	size,	\
+	old_pages,	\
+	new_pages	\
+	)	\
+	do {	\
+		u32 enabled = (u32)atomic_read(&kbdev->timeline_flags);	\
+		if (enabled & BASE_TLSTREAM_ENABLE_CSF_TRACEPOINTS)	\
+			__kbase_tlstream_region_shrink(	\
+				__TL_DISPATCH_STREAM(kbdev, obj),	\
+				kernel_ctx_id,	\
+				va,	\
+				size,	\
+				old_pages,	\
+				new_pages	\
+				);	\
+	} while (0)
+
+/**
+ * KBASE_TLSTREAM_REGION_EVICTABLE_MAKE - Region is evictable.
+ *
+ * @kbdev: Kbase device
+ * @kernel_ctx_id: Unique ID for the KBase Context
+ * @va: The VA of the memory region.
+ * @size: The size of the memory region.
+ */
+#define KBASE_TLSTREAM_REGION_EVICTABLE_MAKE(	\
+	kbdev,	\
+	kernel_ctx_id,	\
+	va,	\
+	size	\
+	)	\
+	do {	\
+		u32 enabled = (u32)atomic_read(&kbdev->timeline_flags);	\
+		if (enabled & BASE_TLSTREAM_ENABLE_CSF_TRACEPOINTS)	\
+			__kbase_tlstream_region_evictable_make(	\
+				__TL_DISPATCH_STREAM(kbdev, obj),	\
+				kernel_ctx_id,	\
+				va,	\
+				size	\
+				);	\
+	} while (0)
+
+/**
+ * KBASE_TLSTREAM_REGION_EVICTABLE_UNMAKE - Region stops being evictable.
+ *
+ * @kbdev: Kbase device
+ * @kernel_ctx_id: Unique ID for the KBase Context
+ * @va: The VA of the memory region.
+ * @size: The size of the memory region.
+ */
+#define KBASE_TLSTREAM_REGION_EVICTABLE_UNMAKE(	\
+	kbdev,	\
+	kernel_ctx_id,	\
+	va,	\
+	size	\
+	)	\
+	do {	\
+		u32 enabled = (u32)atomic_read(&kbdev->timeline_flags);	\
+		if (enabled & BASE_TLSTREAM_ENABLE_CSF_TRACEPOINTS)	\
+			__kbase_tlstream_region_evictable_unmake(	\
+				__TL_DISPATCH_STREAM(kbdev, obj),	\
+				kernel_ctx_id,	\
+				va,	\
+				size	\
+				);	\
+	} while (0)
+
+/**
  * KBASE_TLSTREAM_TL_KBASE_CSFFW_FW_DISABLING - CSF FW is being disabled
  *
  * @kbdev: Kbase device
@@ -3509,6 +3841,7 @@ struct kbase_tlstream;
  * @chunk_count: The number of chunks currently allocated in the tiler heap
  * @target_in_flight: Number of render-passes that the driver should attempt to keep in flight for which allocation of new chunks is allowed
  * @nr_in_flight: Number of render-passes that are in flight
+ * @buf_desc_va: VA of the tiler heap buffer descriptor
  */
 #define KBASE_TLSTREAM_AUX_TILER_HEAP_STATS(	\
 	kbdev,	\
@@ -3520,7 +3853,8 @@ struct kbase_tlstream;
 	chunk_size,	\
 	chunk_count,	\
 	target_in_flight,	\
-	nr_in_flight	\
+	nr_in_flight,	\
+	buf_desc_va	\
 	)	\
 	do {	\
 		u32 enabled = (u32)atomic_read(&kbdev->timeline_flags);	\
@@ -3535,7 +3869,8 @@ struct kbase_tlstream;
 				chunk_size,	\
 				chunk_count,	\
 				target_in_flight,	\
-				nr_in_flight	\
+				nr_in_flight,	\
+				buf_desc_va	\
 				);	\
 	} while (0)
 
@@ -3636,43 +3971,6 @@ struct kbase_tlstream;
 				);	\
 	} while (0)
 
-/**
- * KBASE_TLSTREAM_AUX_PROTECTED_LEAVE_START - leave protected mode start
- *
- * @kbdev: Kbase device
- * @gpu: Name of the GPU object
- */
-#define KBASE_TLSTREAM_AUX_PROTECTED_LEAVE_START(	\
-	kbdev,	\
-	gpu	\
-	)	\
-	do {	\
-		u32 enabled = (u32)atomic_read(&kbdev->timeline_flags);	\
-		if (enabled & BASE_TLSTREAM_ENABLE_LATENCY_TRACEPOINTS)	\
-			__kbase_tlstream_aux_protected_leave_start(	\
-				__TL_DISPATCH_STREAM(kbdev, aux),	\
-				gpu	\
-				);	\
-	} while (0)
-
-/**
- * KBASE_TLSTREAM_AUX_PROTECTED_LEAVE_END - leave protected mode end
- *
- * @kbdev: Kbase device
- * @gpu: Name of the GPU object
- */
-#define KBASE_TLSTREAM_AUX_PROTECTED_LEAVE_END(	\
-	kbdev,	\
-	gpu	\
-	)	\
-	do {	\
-		u32 enabled = (u32)atomic_read(&kbdev->timeline_flags);	\
-		if (enabled & BASE_TLSTREAM_ENABLE_LATENCY_TRACEPOINTS)	\
-			__kbase_tlstream_aux_protected_leave_end(	\
-				__TL_DISPATCH_STREAM(kbdev, aux),	\
-				gpu	\
-				);	\
-	} while (0)
 
 /* Gator tracepoints are hooked into TLSTREAM interface.
  * When the following tracepoints are called, corresponding
