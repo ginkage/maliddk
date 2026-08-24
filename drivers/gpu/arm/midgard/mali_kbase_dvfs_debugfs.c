@@ -38,10 +38,16 @@ static int kbasep_dvfs_utilization_debugfs_show(struct seq_file *file, void *dat
 	struct kbase_device *kbdev = file->private;
 
 	CSTD_UNUSED(data);
+#if MALI_USE_CSF
 	seq_printf(file, "busy_time: %llu idle_time: %llu protm_time: %llu\n",
 		   (unsigned long long)kbdev->pm.backend.metrics.values.time_busy,
 		   (unsigned long long)kbdev->pm.backend.metrics.values.time_idle,
 		   (unsigned long long)kbdev->pm.backend.metrics.values.time_in_protm);
+#else
+	seq_printf(file, "busy_time: %llu idle_time: %llu\n",
+		   (unsigned long long)kbdev->pm.backend.metrics.values.time_busy,
+		   (unsigned long long)kbdev->pm.backend.metrics.values.time_idle);
+#endif
 
 	return 0;
 }

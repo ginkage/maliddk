@@ -43,19 +43,16 @@ ddk_headers(
     kconfigs = [":base_kconfig"],
 )
 
-filegroup(
-    name = "base_kconfig",
-    srcs = ["Kconfig"],
-)
-
 kernel_module_group(
     name = "base",
     srcs = [
-               ":memory_group_manager",
-               ":protected_memory_allocator",
-           ] +
-    [
-    ],
+        ":memory_group_manager",
+    ]
+)
+
+filegroup(
+    name = "base_kconfig",
+    srcs = ["Kconfig"],
 )
 
 ddk_module(

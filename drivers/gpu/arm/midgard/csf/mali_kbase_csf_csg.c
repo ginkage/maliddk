@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0 WITH Linux-syscall-note
 /*
  *
- * (C) COPYRIGHT 2023-2025 ARM Limited. All rights reserved.
+ * (C) COPYRIGHT 2023 ARM Limited. All rights reserved.
  *
  * This program is free software and is provided to you under the terms of the
  * GNU General Public License version 2 as published by the Free Software
@@ -46,7 +46,7 @@
  * The access to it is serialized with scheduler lock, so at a time it would
  * get used either for "active_groups" or per context "groups".
  */
-static DECLARE_BITMAP(csg_slots_status_updated, BASEP_QUEUE_GROUP_MAX);
+static DECLARE_BITMAP(csg_slots_status_updated, MAX_SUPPORTED_CSGS);
 
 /* String header for dumping cs user I/O status information */
 #define KBASEP_CSF_CSG_DUMP_CS_HEADER_USER_IO \
@@ -64,17 +64,16 @@ static DECLARE_BITMAP(csg_slots_status_updated, BASEP_QUEUE_GROUP_MAX);
  * @kbdev:  Pointer to kbase device.
  * @csg_nr: The group slot number.
  *
- * Return: True if completed, false otherwise.
+ * Return: Non-zero if not complete, otherwise zero.
  */
 static bool csg_slot_status_update_finish(struct kbase_device *kbdev, u32 csg_nr)
 {
-	u32 csg_req;
-	u32 csg_ack;
+	struct kbase_csf_cmd_stream_group_info const *const ginfo =
+		&kbdev->csf.global_iface.groups[csg_nr];
 
-	csg_req = kbase_csf_fw_io_group_input_read(&kbdev->csf.fw_io, csg_nr, CSG_REQ);
-	csg_ack = kbase_csf_fw_io_group_read(&kbdev->csf.fw_io, csg_nr, CSG_ACK);
-
-	return !((csg_req ^ csg_ack) & CSG_REQ_STATUS_UPDATE_MASK);
+	return !((kbase_csf_firmware_csg_input_read(ginfo, CSG_REQ) ^
+		  kbase_csf_firmware_csg_output(ginfo, CSG_ACK)) &
+		 CSG_REQ_STATUS_UPDATE_MASK);
 }
 
 /**
@@ -83,7 +82,7 @@ static bool csg_slot_status_update_finish(struct kbase_device *kbdev, u32 csg_nr
  * @kbdev:      Pointer to kbase device.
  * @slots_mask: The group slots mask.
  *
- * Return: True if completed, false otherwise.
+ * Return: Non-zero if not complete, otherwise zero.
  */
 static bool csg_slots_status_update_finish(struct kbase_device *kbdev,
 					   const unsigned long *slots_mask)
@@ -122,19 +121,15 @@ static void wait_csg_slots_status_update_finish(struct kbase_device *kbdev,
 	bitmap_zero(csg_slots_status_updated, max_csg_slots);
 
 	while (!bitmap_empty(slots_mask, max_csg_slots) && remaining) {
-		remaining = kbase_csf_fw_io_wait_event_timeout(
-			&kbdev->csf.fw_io, kbdev->csf.event_wait,
-			csg_slots_status_update_finish(kbdev, slots_mask), remaining);
-
-		if (likely(remaining > 0)) {
+		remaining = wait_event_timeout(kbdev->csf.event_wait,
+					       csg_slots_status_update_finish(kbdev, slots_mask),
+					       remaining);
+		if (likely(remaining)) {
 			bitmap_andnot(slots_mask, slots_mask, csg_slots_status_updated,
 				      max_csg_slots);
-		} else if (!remaining) {
+		} else {
 			dev_warn(kbdev->dev, "STATUS_UPDATE request timed out for slots 0x%lx",
 				 slots_mask[0]);
-		} else if (remaining == -KBASE_CSF_FW_IO_WAIT_GPU_LOST) {
-			/* GPU_LOST can be treated as a success. */
-			return;
 		}
 	}
 }
@@ -187,17 +182,6 @@ static bool sb_source_supported(u32 glb_version)
 	return supported;
 }
 
-/**
- * progress_counters_supported() - Check PROGRESS_COUNTER GLB version support
- *
- * @glb_version:  The GLB version
- *
- * Return: False or true on success.
- */
-static bool progress_counters_supported(u32 glb_version)
-{
-	return !(GLB_VERSION_MAJOR_GET(glb_version) >= 4);
-}
 
 /**
  * kbasep_csf_csg_active_dump_cs_status_wait() - Dump active queue sync status information.
@@ -223,7 +207,7 @@ static void kbasep_csf_csg_active_dump_cs_status_wait(struct kbase_context *kctx
 	if (sb_source_supported(glb_version))
 		kbasep_print(kbpr, "SB_SOURCE: %d\n", CS_STATUS_WAIT_SB_SOURCE_GET(wait_status));
 
-	if (progress_counters_supported(glb_version)) {
+	{
 		kbasep_print(kbpr, "PROGRESS_WAIT: %s\n",
 			     CS_STATUS_WAIT_PROGRESS_WAIT_GET(wait_status) ? WAITING : NOT_WAITING);
 	}
@@ -247,73 +231,61 @@ static void kbasep_csf_csg_active_dump_cs_status_wait(struct kbase_context *kctx
  *
  * @kctx:   Pointer to kbase context.
  * @kbpr:   Pointer to printer instance.
- * @group_id:  CSG index.
- * @stream_id: CS index.
+ * @stream: Pointer to command stream information.
  */
-static void kbasep_csf_csg_active_dump_cs_trace(struct kbase_context *kctx,
-						struct kbasep_printer *kbpr, u32 group_id,
-						u32 stream_id)
+static void
+kbasep_csf_csg_active_dump_cs_trace(struct kbase_context *kctx, struct kbasep_printer *kbpr,
+				    struct kbase_csf_cmd_stream_info const *const stream)
 {
-	u32 val;
-	u64 addr;
-
-	val = kbase_csf_fw_io_stream_input_read(&kctx->kbdev->csf.fw_io, group_id, stream_id,
-						CS_INSTR_BUFFER_BASE_LO);
-	addr = ((u64)kbase_csf_fw_io_stream_input_read(&kctx->kbdev->csf.fw_io, group_id, stream_id,
-						       CS_INSTR_BUFFER_BASE_HI)
-		<< 32) |
-	       val;
-	val = kbase_csf_fw_io_stream_input_read(&kctx->kbdev->csf.fw_io, group_id, stream_id,
-						CS_INSTR_BUFFER_SIZE);
+	u32 val = kbase_csf_firmware_cs_input_read(stream, CS_INSTR_BUFFER_BASE_LO);
+	u64 addr = ((u64)kbase_csf_firmware_cs_input_read(stream, CS_INSTR_BUFFER_BASE_HI) << 32) |
+		   val;
+	val = kbase_csf_firmware_cs_input_read(stream, CS_INSTR_BUFFER_SIZE);
 
 	kbasep_print(kbpr, "CS_TRACE_BUF_ADDR: 0x%16llx, SIZE: %u\n", addr, val);
 
 	/* Write offset variable address (pointer) */
-	val = kbase_csf_fw_io_stream_input_read(&kctx->kbdev->csf.fw_io, group_id, stream_id,
-						CS_INSTR_BUFFER_OFFSET_POINTER_LO);
-	addr = ((u64)kbase_csf_fw_io_stream_input_read(&kctx->kbdev->csf.fw_io, group_id, stream_id,
-						       CS_INSTR_BUFFER_OFFSET_POINTER_HI)
+	val = kbase_csf_firmware_cs_input_read(stream, CS_INSTR_BUFFER_OFFSET_POINTER_LO);
+	addr = ((u64)kbase_csf_firmware_cs_input_read(stream, CS_INSTR_BUFFER_OFFSET_POINTER_HI)
 		<< 32) |
 	       val;
 	kbasep_print(kbpr, "CS_TRACE_BUF_OFFSET_PTR: 0x%16llx\n", addr);
 
 	/* EVENT_SIZE and EVENT_STATEs */
-	val = kbase_csf_fw_io_stream_input_read(&kctx->kbdev->csf.fw_io, group_id, stream_id,
-						CS_INSTR_CONFIG);
+	val = kbase_csf_firmware_cs_input_read(stream, CS_INSTR_CONFIG);
 	kbasep_print(kbpr, "TRACE_EVENT_SIZE: 0x%x, TRACE_EVENT_STATES 0x%x\n",
 		     CS_INSTR_CONFIG_EVENT_SIZE_GET(val), CS_INSTR_CONFIG_EVENT_STATE_GET(val));
 }
 
 /**
- * dump_cmd_ptr_instructions() - Dump commands in a region.
+ * kbasep_csf_read_cmdbuff_value() - Read a command from a queue offset.
  *
- * @kbpr:    Pointer to printer instance.
- * @queue:   Address of a GPU command queue to examine.
- * @cmd_begin: Region begin address.
- * @cmd_end: Region end address.
+ * @queue:          Address of a GPU command queue to examine.
+ * @cmdbuff_offset: GPU address offset in queue's memory buffer.
+ *
+ * Return: Encoded CSF command (64-bit)
  */
-static void dump_cmd_ptr_instructions(struct kbasep_printer *kbpr, struct kbase_queue *queue,
-				      u64 cmd_begin, u64 cmd_end)
+static u64 kbasep_csf_read_cmdbuff_value(struct kbase_queue *queue, u32 cmdbuff_offset)
 {
-	struct kbase_vmap_struct mapping;
-	u64 address;
-	u64 *ptr;
+	u64 page_off = cmdbuff_offset >> PAGE_SHIFT;
+	u64 offset_within_page = cmdbuff_offset & ~PAGE_MASK;
+	struct page *page = as_page(queue->queue_reg->gpu_alloc->pages[page_off]);
+	u64 *cmdbuff = vmap(&page, 1, VM_MAP, pgprot_noncached(PAGE_KERNEL));
+	u64 value;
 
-	ptr = kbase_vmap(queue->kctx, cmd_begin, cmd_end - cmd_begin, &mapping);
-	if (!ptr) {
-		dev_info(queue->kctx->kbdev->dev,
-			 "%s failed to map the buffer page for read a command!", __func__);
-		return;
+	if (!cmdbuff) {
+		struct kbase_context *kctx = queue->kctx;
+
+		dev_info(kctx->kbdev->dev, "%s failed to map the buffer page for read a command!",
+			 __func__);
+		/* Return an alternative 0 for dumping operation*/
+		value = 0;
+	} else {
+		value = cmdbuff[offset_within_page / sizeof(u64)];
+		vunmap(cmdbuff);
 	}
 
-	for (address = cmd_begin; address < cmd_end; address += sizeof(u64), ptr++) {
-		if (*ptr != 0)
-			kbasep_print(kbpr, "queue:GPU-%u-%u-%u at:0x%.16llx cmd:0x%.16llx\n",
-				     queue->kctx->id, queue->group->handle, queue->csi_index,
-				     address, *ptr);
-	}
-
-	kbase_vunmap(queue->kctx, &mapping);
+	return value;
 }
 
 /**
@@ -326,32 +298,41 @@ static void dump_cmd_ptr_instructions(struct kbasep_printer *kbpr, struct kbase_
 static void kbasep_csf_csg_active_dump_cs_status_cmd_ptr(struct kbasep_printer *kbpr,
 							 struct kbase_queue *queue, u64 cmd_ptr)
 {
+	u64 cmd_ptr_offset;
+	u64 cursor, end_cursor, instr;
 	u32 nr_nearby_instr_size;
-	u64 queue_begin, queue_end;
-	u64 cmd_begin, cmd_end;
+	struct kbase_va_region *reg;
 
-	nr_nearby_instr_size = MAX_NR_NEARBY_INSTR * sizeof(u64);
-	queue_begin = queue->base_addr;
-	queue_end = queue->base_addr + queue->size;
-
-	/* Instructions to print:
-	 * - When CMD is in ring-buffers, print instructions nearby CMD_PTR.
-	 * - When CMD is in linear-buffers, print CMD_PTR only.
-	 */
-	if (cmd_ptr >= queue_begin && cmd_ptr < queue_end) {
-		cmd_begin = MAX(cmd_ptr - nr_nearby_instr_size, queue_begin);
-		cmd_end = MIN(cmd_ptr + nr_nearby_instr_size, queue_end);
-	} else {
-		cmd_begin = cmd_ptr;
-		cmd_end = cmd_begin + sizeof(u64);
+	kbase_gpu_vm_lock(queue->kctx);
+	reg = kbase_region_tracker_find_region_enclosing_address(queue->kctx, cmd_ptr);
+	if (reg && !(reg->flags & KBASE_REG_FREE) && (reg->flags & KBASE_REG_CPU_RD) &&
+	    (reg->gpu_alloc->type == KBASE_MEM_TYPE_NATIVE)) {
+		kbasep_print(kbpr, "CMD_PTR region nr_pages: %zu\n", reg->nr_pages);
+		nr_nearby_instr_size = MAX_NR_NEARBY_INSTR * sizeof(u64);
+		cmd_ptr_offset = cmd_ptr - queue->base_addr;
+		cursor = (cmd_ptr_offset > nr_nearby_instr_size) ?
+				       cmd_ptr_offset - nr_nearby_instr_size :
+				       0;
+		end_cursor = cmd_ptr_offset + nr_nearby_instr_size;
+		if (end_cursor > queue->size)
+			end_cursor = queue->size;
+		kbasep_print(kbpr,
+			     "queue:GPU-%u-%u-%u at:0x%.16llx cmd_ptr:0x%.16llx "
+			     "dump_begin:0x%.16llx dump_end:0x%.16llx\n",
+			     queue->kctx->id, queue->group->handle, queue->csi_index,
+			     (queue->base_addr + cursor), cmd_ptr, (queue->base_addr + cursor),
+			     (queue->base_addr + end_cursor));
+		while ((cursor < end_cursor)) {
+			instr = kbasep_csf_read_cmdbuff_value(queue, (u32)cursor);
+			if (instr != 0)
+				kbasep_print(kbpr,
+					     "queue:GPU-%u-%u-%u at:0x%.16llx cmd:0x%.16llx\n",
+					     queue->kctx->id, queue->group->handle,
+					     queue->csi_index, (queue->base_addr + cursor), instr);
+			cursor += sizeof(u64);
+		}
 	}
-
-	kbasep_print(
-		kbpr,
-		"queue:GPU-%u-%u-%u at:0x%.16llx cmd_ptr:0x%.16llx dump_begin:0x%.16llx dump_end:0x%.16llx\n",
-		queue->kctx->id, queue->group->handle, queue->csi_index, cmd_begin, cmd_ptr,
-		cmd_begin, cmd_end);
-	dump_cmd_ptr_instructions(kbpr, queue, cmd_begin, cmd_end);
+	kbase_gpu_vm_unlock(queue->kctx);
 }
 
 /**
@@ -426,18 +407,19 @@ static void kbasep_csf_csg_active_dump_queue(struct kbasep_printer *kbpr, struct
 		}
 		kbasep_csf_csg_active_dump_cs_status_cmd_ptr(kbpr, queue, queue->saved_cmd_ptr);
 	} else {
-		struct kbase_device *kbdev = queue->group->kctx->kbdev;
-		u32 group_id = queue->group->csg_nr;
-		u32 stream_id = queue->csi_index;
+		struct kbase_device const *const kbdev = queue->group->kctx->kbdev;
+		struct kbase_csf_cmd_stream_group_info const *const ginfo =
+			&kbdev->csf.global_iface.groups[queue->group->csg_nr];
+		struct kbase_csf_cmd_stream_info const *const stream =
+			&ginfo->streams[queue->csi_index];
 		u32 req_res;
 
-		cmd_ptr = kbase_csf_fw_io_stream_read(&kbdev->csf.fw_io, group_id, stream_id,
-						      CS_STATUS_CMD_PTR_LO);
-		cmd_ptr |= (u64)kbase_csf_fw_io_stream_read(&kbdev->csf.fw_io, group_id, stream_id,
-							    CS_STATUS_CMD_PTR_HI)
-			   << 32;
-		req_res = kbase_csf_fw_io_stream_read(&kbdev->csf.fw_io, group_id, stream_id,
-						      CS_STATUS_REQ_RESOURCE);
+		if (WARN_ON(!stream))
+			return;
+
+		cmd_ptr = kbase_csf_firmware_cs_output(stream, CS_STATUS_CMD_PTR_LO);
+		cmd_ptr |= (u64)kbase_csf_firmware_cs_output(stream, CS_STATUS_CMD_PTR_HI) << 32;
+		req_res = kbase_csf_firmware_cs_output(stream, CS_STATUS_REQ_RESOURCE);
 
 		kbasep_print(kbpr, "CMD_PTR: 0x%llx\n", cmd_ptr);
 		kbasep_print(kbpr, "REQ_RESOURCE [COMPUTE]: %d\n",
@@ -446,27 +428,19 @@ static void kbasep_csf_csg_active_dump_queue(struct kbasep_printer *kbpr, struct
 			     CS_STATUS_REQ_RESOURCE_FRAGMENT_RESOURCES_GET(req_res));
 		kbasep_print(kbpr, "REQ_RESOURCE [TILER]: %d\n",
 			     CS_STATUS_REQ_RESOURCE_TILER_RESOURCES_GET(req_res));
-		if (kbdev->gpu_props.gpu_id.product_model >= GPU_ID_MODEL_MAKE(14, 0))
-			kbasep_print(kbpr, "REQ_RESOURCE [NEURAL]: %d\n",
-				     CS_STATUS_REQ_RESOURCE_NEURAL_RESOURCES_GET(req_res));
 		kbasep_print(kbpr, "REQ_RESOURCE [IDVS]: %d\n",
 			     CS_STATUS_REQ_RESOURCE_IDVS_RESOURCES_GET(req_res));
 
-		wait_status = kbase_csf_fw_io_stream_read(&kbdev->csf.fw_io, group_id, stream_id,
-							  CS_STATUS_WAIT);
-		wait_sync_value = kbase_csf_fw_io_stream_read(&kbdev->csf.fw_io, group_id,
-							      stream_id, CS_STATUS_WAIT_SYNC_VALUE);
-		wait_sync_pointer = kbase_csf_fw_io_stream_read(
-			&kbdev->csf.fw_io, group_id, stream_id, CS_STATUS_WAIT_SYNC_POINTER_LO);
+		wait_status = kbase_csf_firmware_cs_output(stream, CS_STATUS_WAIT);
+		wait_sync_value = kbase_csf_firmware_cs_output(stream, CS_STATUS_WAIT_SYNC_VALUE);
+		wait_sync_pointer =
+			kbase_csf_firmware_cs_output(stream, CS_STATUS_WAIT_SYNC_POINTER_LO);
 		wait_sync_pointer |=
-			(u64)kbase_csf_fw_io_stream_read(&kbdev->csf.fw_io, group_id, stream_id,
-							 CS_STATUS_WAIT_SYNC_POINTER_HI)
+			(u64)kbase_csf_firmware_cs_output(stream, CS_STATUS_WAIT_SYNC_POINTER_HI)
 			<< 32;
 
-		sb_status = kbase_csf_fw_io_stream_read(&kbdev->csf.fw_io, group_id, stream_id,
-							CS_STATUS_SCOREBOARDS);
-		blocked_reason = kbase_csf_fw_io_stream_read(&kbdev->csf.fw_io, group_id, stream_id,
-							     CS_STATUS_BLOCKED_REASON);
+		sb_status = kbase_csf_firmware_cs_output(stream, CS_STATUS_SCOREBOARDS);
+		blocked_reason = kbase_csf_firmware_cs_output(stream, CS_STATUS_BLOCKED_REASON);
 
 		evt = (u64 *)kbase_phy_alloc_mapping_get(queue->kctx, wait_sync_pointer, &mapping);
 		if (evt) {
@@ -482,7 +456,7 @@ static void kbasep_csf_csg_active_dump_queue(struct kbasep_printer *kbpr, struct
 							  sb_status, blocked_reason);
 		/* Dealing with cs_trace */
 		if (kbase_csf_scheduler_queue_has_trace(queue))
-			kbasep_csf_csg_active_dump_cs_trace(queue->kctx, kbpr, group_id, stream_id);
+			kbasep_csf_csg_active_dump_cs_trace(queue->kctx, kbpr, stream);
 		else
 			kbasep_print(kbpr, "NO CS_TRACE\n");
 		kbasep_csf_csg_active_dump_cs_status_cmd_ptr(kbpr, queue, cmd_ptr);
@@ -503,25 +477,21 @@ static void kbasep_csf_csg_active_dump_group(struct kbasep_printer *kbpr,
 		u32 ep_c, ep_r;
 		char exclusive;
 		char idle = 'N';
+		struct kbase_csf_cmd_stream_group_info const *const ginfo =
+			&kbdev->csf.global_iface.groups[group->csg_nr];
 		u8 slot_priority = kbdev->csf.scheduler.csg_slots[group->csg_nr].priority;
 
-		ep_c = kbase_csf_fw_io_group_read(&kbdev->csf.fw_io, group->csg_nr,
-						  CSG_STATUS_EP_CURRENT);
-		ep_r = kbase_csf_fw_io_group_read(&kbdev->csf.fw_io, group->csg_nr,
-						  CSG_STATUS_EP_REQ);
+		ep_c = kbase_csf_firmware_csg_output(ginfo, CSG_STATUS_EP_CURRENT);
+		ep_r = kbase_csf_firmware_csg_output(ginfo, CSG_STATUS_EP_REQ);
 
 		if (CSG_STATUS_EP_REQ_EXCLUSIVE_COMPUTE_GET(ep_r))
 			exclusive = 'C';
 		else if (CSG_STATUS_EP_REQ_EXCLUSIVE_FRAGMENT_GET(ep_r))
 			exclusive = 'F';
-		else if ((kbdev->gpu_props.gpu_id.arch_id >= GPU_ID_ARCH_MAKE(14, 0, 0)) &&
-			 CSG_STATUS_EP_REQ_EXCLUSIVE_NEURAL_GET(ep_r))
-			exclusive = 'N';
-
 		else
 			exclusive = '0';
 
-		if (kbase_csf_fw_io_group_read(&kbdev->csf.fw_io, group->csg_nr, CSG_STATUS_STATE) &
+		if (kbase_csf_firmware_csg_output(ginfo, CSG_STATUS_STATE) &
 		    CSG_STATUS_STATE_IDLE_MASK)
 			idle = 'Y';
 
@@ -530,27 +500,6 @@ static void kbasep_csf_csg_active_dump_group(struct kbasep_printer *kbpr,
 				     group->csg_nr);
 			kbasep_print(kbpr, "*** The following group-record is likely stale\n");
 		}
-		if (kbdev->gpu_props.gpu_id.product_model >= GPU_ID_MODEL_MAKE(14, 0)) {
-			kbasep_print(kbpr, "GroupID, CSG NR, CSG Prio, Run State, Priority,"
-					   " C_EP(Alloc/Req), F_EP(Alloc/Req), T_EP(Alloc/Req),"
-					   " N_EP(Alloc/Req), C_EP PRI Threshold, C_EP PRI Ratio,"
-					   " F_EP Task Limit, Exclusive, Idle\n");
-			kbasep_print(
-				kbpr,
-				"%7d, %6d, %8d, %9d, %8d, %11d/%3d, %11d/%3d, %11d/%3d, %11d/%3d,"
-				" %18d, %14d, %15d, %9c, %4c\n",
-				group->handle, group->csg_nr, slot_priority, group->run_state,
-				group->priority, CSG_STATUS_EP_CURRENT_COMPUTE_EP_GET(ep_c),
-				CSG_STATUS_EP_REQ_COMPUTE_EP_GET(ep_r),
-				CSG_STATUS_EP_CURRENT_FRAGMENT_EP_GET(ep_c),
-				CSG_STATUS_EP_REQ_FRAGMENT_EP_GET(ep_r),
-				CSG_STATUS_EP_CURRENT_TILER_EP_GET(ep_c),
-				CSG_STATUS_EP_REQ_TILER_EP_GET(ep_r),
-				CSG_STATUS_EP_CURRENT_NEURAL_EP_GET(ep_c),
-				CSG_STATUS_EP_REQ_NEURAL_EP_GET(ep_r), group->comp_pri_threshold,
-				group->comp_pri_ratio, group->fragment_endpoint_task_limit,
-				exclusive, idle);
-		} else {
 			kbasep_print(
 				kbpr,
 				"GroupID, CSG NR, CSG Prio, Run State, Priority, C_EP(Alloc/Req),"
@@ -565,7 +514,6 @@ static void kbasep_csf_csg_active_dump_group(struct kbasep_printer *kbpr,
 				CSG_STATUS_EP_REQ_FRAGMENT_EP_GET(ep_r),
 				CSG_STATUS_EP_CURRENT_TILER_EP_GET(ep_c),
 				CSG_STATUS_EP_REQ_TILER_EP_GET(ep_r), exclusive, idle);
-		}
 
 	} else {
 		kbasep_print(kbpr, "GroupID, CSG NR, Run State, Priority\n");
@@ -578,7 +526,7 @@ static void kbasep_csf_csg_active_dump_group(struct kbasep_printer *kbpr,
 
 		kbasep_print(kbpr, "Bound queues:\n");
 
-		for (i = 0; i < BASEP_GPU_QUEUE_PER_QUEUE_GROUP_MAX; i++)
+		for (i = 0; i < MAX_SUPPORTED_STREAMS_PER_GROUP; i++)
 			kbasep_csf_csg_active_dump_queue(kbpr, group->bound_queues[i]);
 	}
 }
@@ -586,9 +534,9 @@ static void kbasep_csf_csg_active_dump_group(struct kbasep_printer *kbpr,
 void kbase_csf_csg_update_status(struct kbase_device *kbdev)
 {
 	u32 max_csg_slots = kbdev->csf.global_iface.group_num;
-	DECLARE_BITMAP(used_csgs, BASEP_QUEUE_GROUP_MAX) = { 0 };
+	DECLARE_BITMAP(used_csgs, MAX_SUPPORTED_CSGS) = { 0 };
 	u32 csg_nr;
-	unsigned long flags, fw_io_flags;
+	unsigned long flags;
 
 	lockdep_assert_held(&kbdev->csf.scheduler.lock);
 
@@ -621,22 +569,16 @@ void kbase_csf_csg_update_status(struct kbase_device *kbdev)
 		return;
 
 	kbase_csf_scheduler_spin_lock(kbdev, &flags);
-
-	/* Return early if FW is unresponsive. */
-	if (kbase_csf_fw_io_open(&kbdev->csf.fw_io, &fw_io_flags)) {
-		kbase_csf_scheduler_spin_unlock(kbdev, flags);
-		return;
+	for_each_set_bit(csg_nr, used_csgs, max_csg_slots) {
+		struct kbase_csf_cmd_stream_group_info const *const ginfo =
+			&kbdev->csf.global_iface.groups[csg_nr];
+		kbase_csf_firmware_csg_input_mask(ginfo, CSG_REQ,
+						  ~kbase_csf_firmware_csg_output(ginfo, CSG_ACK),
+						  CSG_REQ_STATUS_UPDATE_MASK);
 	}
 
-	for_each_set_bit(csg_nr, used_csgs, max_csg_slots)
-		kbase_csf_fw_io_group_write_mask(&kbdev->csf.fw_io, csg_nr, CSG_REQ,
-						 ~kbase_csf_fw_io_group_read(&kbdev->csf.fw_io,
-									     csg_nr, CSG_ACK),
-						 CSG_REQ_STATUS_UPDATE_MASK);
-
-	BUILD_BUG_ON(BASEP_QUEUE_GROUP_MAX > (sizeof(used_csgs[0]) * BITS_PER_BYTE));
+	BUILD_BUG_ON(MAX_SUPPORTED_CSGS > (sizeof(used_csgs[0]) * BITS_PER_BYTE));
 	kbase_csf_ring_csg_slots_doorbell(kbdev, used_csgs[0]);
-	kbase_csf_fw_io_close(&kbdev->csf.fw_io, fw_io_flags);
 	kbase_csf_scheduler_spin_unlock(kbdev, flags);
 	wait_csg_slots_status_update_finish(kbdev, used_csgs);
 	/* Wait for the user doorbell ring to take effect */

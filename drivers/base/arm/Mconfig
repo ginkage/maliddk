@@ -30,7 +30,6 @@ config MALI_MEMORY_GROUP_MANAGER
 	bool "Build Mali Memory Group Manager module"
 	depends on MALI_BASE_MODULES
 	default y
-	tag ARM_INTERNAL
 	help
 	  This option will build the memory group manager module.
 	  This is an example implementation for allocation and release of pages
@@ -41,9 +40,8 @@ config MALI_MEMORY_GROUP_MANAGER
 
 config MALI_PROTECTED_MEMORY_ALLOCATOR
 	bool "Build Mali Protected Memory Allocator module"
-	depends on MALI_BASE_MODULES
+	depends on MALI_BASE_MODULES && GPU_HAS_CSF
 	default y
-	tag ARM_INTERNAL
 	help
 	  This option will build the protected memory allocator module.
 	  This is an example implementation for allocation and release of pages

@@ -35,20 +35,17 @@ endif
 CONFIGS :=
 ifeq ($(MALI_KCONFIG_EXT_PREFIX),)
     CONFIG_MALI_MIDGARD ?= m
-    CONFIG_MALI_CSF_SUPPORT ?= y
     ifeq ($(CONFIG_MALI_MIDGARD),m)
         CONFIG_MALI_PLATFORM_NAME ?= "devicetree"
         CONFIG_MALI_TRACE_POWER_GPU_WORK_PERIOD ?= y
         CONFIG_MALI_GATOR_SUPPORT ?= y
-        CONFIG_MALI_KUTF_AM_TESTS ?= n
-        CONFIG_MALI_KUTF_PTM_TESTS ?= n
+        CONFIG_MALI_ARBITRATION ?= n
+        CONFIG_MALI_PARTITION_MANAGER ?= n
 
 
         ifneq ($(CONFIG_MALI_NO_MALI),y)
             # Prevent misuse when CONFIG_MALI_NO_MALI!=y
             CONFIG_MALI_REAL_HW ?= y
-        else
-            CONFIG_MALI_CORESIGHT = n
         endif
 
         ifeq ($(CONFIG_MALI_MIDGARD_DVFS),y)
@@ -61,10 +58,6 @@ ifeq ($(MALI_KCONFIG_EXT_PREFIX),)
         ifeq ($(CONFIG_MALI_DMA_BUF_MAP_ON_DEMAND), y)
             # Prevent misuse when CONFIG_MALI_DMA_BUF_MAP_ON_DEMAND=y
             CONFIG_MALI_DMA_BUF_LEGACY_COMPAT = n
-        endif
-
-        ifeq ($(CONFIG_MALI_CSF_SUPPORT), y)
-            CONFIG_MALI_CORESIGHT ?= n
         endif
 
         #
@@ -106,6 +99,7 @@ ifeq ($(MALI_KCONFIG_EXT_PREFIX),)
             CONFIG_MALI_CORESTACK = n
             CONFIG_LARGE_PAGE_SUPPORT = y
             CONFIG_MALI_PAGE_MIGRATION = n
+            CONFIG_MALI_PWRSOFT_765 = n
             CONFIG_MALI_JOB_DUMP = n
             CONFIG_MALI_NO_MALI = n
             CONFIG_MALI_REAL_HW = y
@@ -119,7 +113,7 @@ ifeq ($(MALI_KCONFIG_EXT_PREFIX),)
         endif
 
         ifeq ($(CONFIG_MALI_DEBUG), y)
-            CONFIG_MALI_KUTF ?= n
+            CONFIG_MALI_KUTF ?= y
             ifeq ($(CONFIG_MALI_KUTF), y)
                 CONFIG_MALI_KUTF_IRQ_TEST ?= y
                 CONFIG_MALI_KUTF_CLK_RATE_TRACE ?= y
@@ -145,6 +139,7 @@ ifeq ($(MALI_KCONFIG_EXT_PREFIX),)
         endif
     else
         # Prevent misuse when CONFIG_MALI_MIDGARD=n
+        CONFIG_MALI_ARBITRATION = n
         CONFIG_MALI_KUTF = n
         CONFIG_MALI_KUTF_IRQ_TEST = n
         CONFIG_MALI_KUTF_CLK_RATE_TRACE = n
@@ -156,7 +151,9 @@ ifeq ($(MALI_KCONFIG_EXT_PREFIX),)
         CONFIG_MALI_MIDGARD \
         CONFIG_MALI_CSF_SUPPORT \
         CONFIG_MALI_GATOR_SUPPORT \
-        CONFIG_MALI_KUTF_PTM_TESTS \
+        CONFIG_MALI_ARBITER_SUPPORT \
+        CONFIG_MALI_ARBITRATION \
+        CONFIG_MALI_PARTITION_MANAGER \
         CONFIG_MALI_REAL_HW \
         CONFIG_MALI_DEVFREQ \
         CONFIG_MALI_MIDGARD_DVFS \
@@ -166,8 +163,10 @@ ifeq ($(MALI_KCONFIG_EXT_PREFIX),)
         CONFIG_MALI_CORESTACK \
         CONFIG_LARGE_PAGE_SUPPORT \
         CONFIG_MALI_PAGE_MIGRATION \
+        CONFIG_MALI_PWRSOFT_765 \
         CONFIG_MALI_JOB_DUMP \
         CONFIG_MALI_NO_MALI \
+        CONFIG_MALI_IS_FPGA \
         CONFIG_MALI_HW_ERRATA_1485982_NOT_AFFECTED \
         CONFIG_MALI_HW_ERRATA_1485982_USE_CLOCK_ALTERNATIVE \
         CONFIG_MALI_PRFCNT_SET_PRIMARY \
@@ -182,11 +181,9 @@ ifeq ($(MALI_KCONFIG_EXT_PREFIX),)
         CONFIG_MALI_KUTF_IRQ_TEST \
         CONFIG_MALI_KUTF_CLK_RATE_TRACE \
         CONFIG_MALI_KUTF_MGM_INTEGRATION_TEST \
-        CONFIG_MALI_CORESIGHT \
+        CONFIG_MALI_XEN \
         CONFIG_MALI_TRACE_POWER_GPU_WORK_PERIOD
 
-    CONFIGS += \
-        CONFIG_MALI_KUTF_AM_TESTS
 
 
 endif
